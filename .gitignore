@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.llm-eval/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+.env*
+.review/
+CLAUDE.md

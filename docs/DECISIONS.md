@@ -1,0 +1,276 @@
+# Decisions
+
+Newest facts win: if a check below no longer holds, add an entry instead of working around it.
+
+## Checked at Checkpoint 0 (2026-12-27)
+
+Everything in this table was checked on Windows.
+
+| Package                                    | Version | Checked how                                                                                           |
+| ------------------------------------------ | ------- | ----------------------------------------------------------------------------------------------------- |
+| Node.js                                    | 26.15.1 | LTS "Lithium"                                                                                         |
+| pnpm                                       | 11.24.0 | Installed, workspace probe passed. 12.31.0 exists                                                     |
+| typescript                                 | 7.1.2   | Typecheck of Hono, MCP and Solid probes; emit works                                                   |
+| @types/node                                | 26.6.12 | Has no type for `Database` of `node:sqlite`, only `DatabaseSync`                                      |
+| zod                                        | 4.6.7   | `z.fromJSONSchema` works. It throws on some of what it does not support and ignores the rest, see D14 |
+| yaml                                       | 2.9.1   | Version only                                                                                          |
+| hono                                       | 5.0.6   | Server, typed client, SSE and `Host` check ran                                                        |
+| @hono/node-server                          | 2.2.0   | Peer `hono ^4 \|\| ^5.0.0-0`                                                                          |
+| @hono/zod-validator                        | 0.9.3   | Ran with Hono 5 and zod 4                                                                             |
+| @modelcontextprotocol/client and `/server` | 2.6.0   | Calls over stdio and HTTP, wrong arguments, timeout                                                   |
+| solid-js, @solidjs/web                     | 2.0.6   | Page with signals, `<For>`, `<Loading>` and uPlot ran in the browser                                  |
+| @solidjs/vite-plugin                       | 3.0.1   | Peer `vite ^8 \|\| ^9`                                                                                |
+| vite                                       | 8.4.6   | Production build of that page                                                                         |
+| tailwindcss, @tailwindcss/vite             | 4.3.5   | Same build                                                                                            |
+| uplot                                      | 1.6.32  | Same page; the minified IIFE file is 51 KB                                                            |
+| oxlint                                     | 1.99.0  | Solid 2 TSX, no findings and no parse errors                                                          |
+| oxfmt                                      | 0.84.0  | Solid 2 TSX formatted, second pass changes nothing                                                    |
+
+No conflict between peer dependencies was found, so no workaround is needed.
+
+Differences from the initial plan:
+
+- `Database` exists at run time in Node 26.15.1 but not in the types. See D2.
+- The fix for the WebSocket crash in `@hono/node-server` (CVE-2026-126343) is in 2.1.6. No source for a reason to require
+  2.1.13 was found; 2.2.0 covers both.
+- `solid-js/CHEATSHEET.md` and `solid-js/skills/solid-2.0/SKILL.md` exist in the package at the expected paths.
+- repo-intel has no `fixtures/golden-queries.json` yet. See D13.
+- promptfoo is no longer "being acquired": its README says "now part of OpenAI". See D15.
+- An automated local browser opened a local page, clicked and read the console, so the UI check of M4 can be done there.
+
+## D1. TypeScript runs from source, without a build of our packages
+
+- **Decision:** Node runs the `.ts` files. `exports` of each package point to `src/index.ts`. `tsc` only checks. `pnpm build`
+  builds the web UI.
+- **Why:** One way to run the code, no stale `dist`, stack traces with real lines. repo-intel does the same.
+- **Rejected:** `dist` for every package with a `source` condition for development. The probe worked, but it is a second way
+  to run everything that must be tested too.
+- **Trade-off:** It works from a clone, not from npm, because Node does not strip types inside `node_modules`. Publishing to npm
+  would need the build step.
+- **Tests** need a second `tsconfig.test.json` with `rootDir: "."`. With `src` alone, a type error in a test is not seen (checked).
+- **Follows:** `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowImportingTsExtensions`, `rootDir: "./src"`,
+  `types: ["node"]`. `module: "nodenext"` for Node packages, `moduleResolution: "bundler"` for the web. The web also needs
+  `types: ["node"]`, because `AppType` pulls in the source of the server (checked: without it, typecheck fails).
+
+- **`pnpm build`** is `pnpm -r --if-present run build`. Until the web package of M4, no package has such a script, so it does nothing
+  and ends with 0. There is no pretended build.
+
+## D2. `node:sqlite` with the name `DatabaseSync`
+
+- **Decision:** `DatabaseSync` and a small `withTransaction()`. No `createTagStore()`.
+- **Why:** `Database` and `DatabaseSync` are the same class at run time, but only the second has types. `createTagStore()` had
+  CVE-2026-58041 (an iterator could run a write again), and prepared statements are enough.
+- **Rejected:** `better-sqlite3`, Prisma, Drizzle: native builds or a layer over seven tables. A cast to get the shorter name.
+- **Trade-off:** Queries block the event loop. They are short, and the tool has one user.
+- **WAL:** `busy_timeout` does not cover the change of the journal mode. With 8 processes that opened 150 new files at the same time,
+  15 of 1200 openings failed at once with `database is locked`; with our retry, 0 of 4800 (measured in M1). So `openDatabase()` has
+  that retry although the timeout is set first.
+- **`application_id`:** `--db` can name the database of another program by mistake. Without a mark of our own, the migrations would add
+  tables to it.
+
+## D3. Money is an integer in nUSD
+
+- **Decision:** Cost is counted in 10^-9 USD as an integer, and rounded up for each call.
+- **Why:** All DeepSeek prices are whole nUSD per token (0.003 USD per million is 3). Comparing with the cap is exact.
+- **Rejected:** Floating-point USD: sums depend on the order, and "stops before the cap" becomes "nearly".
+- **Two amounts:** cost at the peak price for comparing, spent at the real price for the budget. See METHODOLOGY.md.
+- **Fractions:** The price list is in USD per million tokens with up to six decimals, as on price pages. That is a whole number of
+  10^-12 USD per token, so the sum of a call is exact, and `Math.ceil` makes it a whole nUSD. Rounding the price of each token
+  instead would make 37.5 to 38 and count 1.3 % too much.
+- **Trade-off:** One conversion for display. More than six decimals are refused.
+
+## D4. Reserve the upper bound before each request
+
+- **Decision:** See "Budget" in ARCHITECTURE.md. The bound uses the bytes of the request body as input tokens and requires
+  `maxTokens`.
+- **Why:** With parallel requests, checking the money already spent is too late. DeepSeek uses up to 64K output tokens by
+  default in thinking mode, so a missing `max_tokens` has no useful bound.
+- **Rejected:** An estimate with four characters per token (can be too low), a tokenizer for each model (heavy, and wrong
+  for the next model).
+- **After a wait** the bound is computed again (found by the review of M1): a request that got its bound at 00:58 and started at 01:00:30
+  cost twice as much and went over the cap.
+- **Limit of `maxTokens`:** 1,000,000, for targets and judges. The bound is computed in whole 10^-12 USD and has to stay a safe integer.
+  With this limit it does up to an output price of about 9,000 USD per million tokens; with 10,000,000 it would only up to 900. The
+  price list accepts up to 1,000,000 USD, for which 9,007 tokens would be the limit, too few for any use. So a price above 9,000 can
+  still end in a `RangeError` with the amount in its message, and not in a `ConfigError`.
+- **Trade-off:** The bound is several times the real cost. Near the cap, a run becomes sequential and can stop although the
+  rest would have fitted. The message says so.
+
+## D5. Peak and off-peak
+
+- **Decision:** Peak is Monday to Friday, 01:00–04:00 and 06:00–10:00 UTC, start included and end excluded, except on days in
+  `cn-holidays.json`. The clock is passed in as `now?: () => Date`. If the list does not have the year, weekdays count as
+  normal days and the run warns.
+- **Why:** This is the rule on the official price page, checked on 2026-12-27, with these prices in USD per million tokens:
+
+  | Model             | Rate     | Input, cache hit | Input, cache miss | Output |
+  | ----------------- | -------- | ---------------- | ----------------- | ------ |
+  | `deepseek-flash`  | peak     | 0.006            | 0.30              | 1.20   |
+  | `deepseek-flash`  | off-peak | 0.003            | 0.15              | 0.60   |
+  | `deepseek-v4-pro` | peak     | 0.044            | 1.32              | 3.96   |
+  | `deepseek-v4-pro` | off-peak | 0.022            | 0.66              | 1.98   |
+
+  Weekends are off-peak without exception, so a make-up workday on a Sunday is off-peak too. The windows are 09:00–12:00 and
+  14:00–18:00 in Beijing, so the date in UTC and in Beijing is always the same inside them.
+
+- **Holidays 2026:** 01-01 to 01-03, 02-15 to 02-23, 04-04 to 04-06, 05-01 to 05-05, 06-19 to 06-21, 09-25 to 09-27,
+  10-01 to 10-07.
+- **Holidays 2027:** 01-01 to 01-03, 02-05 to 02-13, 04-03 to 04-05, 05-01 to 05-05, 06-09, 09-15, 10-01 to 10-07.
+- **Sources of the holidays:** 2026 from a reprint of the notice (thepaper.cn). 2027 (notice 国办发明电〔2026〕10号) only from
+  search results that quote it; the original could not be opened from here, because the names of the Chinese government sites
+  did not resolve. The seven periods add up to the 29 days that another source gives. Compare with the original before M5.
+- **Rejected:** Computing the holidays (they are decided each year), a web request at each run.
+- **Trade-off:** The list needs an update each November. Three points are assumptions, because DeepSeek does not say: a request is
+  priced by its start, 04:00:00 exactly is off-peak, and weekdays that are free only through a swap count as holidays.
+
+## D6. Prices are stored with each run
+
+- **Decision:** The prices, windows and holidays used are one JSON row in `pricing_snapshots`, found by hash.
+- **Why:** Old runs keep their cost when prices change.
+- **Rejected:** Computing cost when reading, from the current price list.
+- **Trade-off:** A wrong price in a run stays wrong. It can be seen in the snapshot.
+
+## D7. Response cache
+
+- **Decision:** The key is the sha256 of canonical JSON with: a format version, target type and id, base URL, model, every
+  parameter that is sent (with `thinking`, `reasoningEffort`, `maxTokens`, `responseFormat`), seed, prompt hash, input
+  hash and `attemptIndex`. Entries older than 7 days are not used. For `cli` and `mcp` the cache is off unless the target has
+  a `targetRevision`, which then is part of the key together with the program, `cwd` and arguments, or the server, tool and
+  arguments. What is cached is the answer; ranked files are taken out of it after the lookup. Judge calls are keyed by their prompt before the nonce is put in.
+- **In code:** `responseCacheKey()` takes every field of the target except a short list of those that do not change an answer (templates,
+  which are in it as they were sent, `files`, limits, `apiKeyEnv`). A parameter that is added later is in the key by itself. `cwd` is
+  in it as an absolute path with `/`, and `passEnv` with its names, not its values.
+- **Why:** Without `attemptIndex`, all repeats would be the first answer and `pass^k` would be `pass@1`. Without the age limit, a
+  model behind an unchanged name (`deepseek-flash` moved to a new version on 2026-12-14) would never be asked again. With the
+  nonce in the key, a judge call would never hit.
+- **Not used either:** an entry from the future, because the clock was wrong when it was written, and one that does not have the shape of
+  an answer. Both count as missing.
+- **Rejected:** Joining the parts as strings (`"a" + "bc"` equals `"ab" + "c"`).
+- **Trade-off:** A cached answer keeps its old latency and cost, so reports count both `cost` and `spent`.
+
+## D8. Programs: `execFile` and our own `killTree()`
+
+- **Decision:** One function `runProgram()` with `execFile`, an array, `shell: false` and `windowsHide`. It has its own timer and
+  byte counter, which call `killTree()` while the parent is alive: `taskkill /pid <pid> /T /F` on Windows, a walk through the
+  output of `ps` on POSIX. The limits of `execFile` stay as a second line with higher values.
+- **Why:** Checked on Windows: after the `timeout` of `execFile`, a grandchild behind `cmd.exe` was still running, and after
+  `taskkill /T /F` it was gone. With a Node parent the grandchild dies in both cases, so a test with Node alone proves
+  nothing. After a timeout the error has `code: null` and `killed: true`, so the code cannot be used to recognize it.
+- **A parent that exits first:** if a detached child keeps the pipes open, the callback of `execFile` waits for its timeout and then
+  comes without an error, and `taskkill` cannot find the tree any more. So `runProgram()` finishes 500 ms after `exit`, and our own
+  timer decides what a timeout is. That child stays alive; the README has to say so.
+- **MCP over stdio** is started by the SDK, not by `runProgram()`. Program, `cwd` and variables are checked by the same functions, and
+  `killTree()` gets the `pid` of the transport.
+- **`.cmd` and `.bat`:** `execFile` throws `EINVAL` for them, synchronously. We refuse them earlier with a message that names the
+  way out: `program: node` and the path of the script. For MCP this check is needed even more, because the SDK depends on
+  `cross-spawn`, which can start such files through `cmd.exe`.
+- **Rejected:** `spawn` with `detached` and a kill of the process group on POSIX. It is cleaner, but `execFile` does not pass
+  `detached` on, and the initial plan allows only `execFile`.
+- **Trade-off:** Between `ps` and the kill, a new child can appear. Not tried on Linux or macOS yet.
+
+## D9. Child processes get an allowlist of variables
+
+- **Decision:** `PATH`, home, temp and system variables, and the names in `passEnv`. A name in `passEnv` that looks like a secret
+  (`KEY`, `TOKEN`, `SECRET`, `PASS`, `PWD`, `CREDENTIAL`, except `PWD` and `OLDPWD` themselves), or that is the `apiKeyEnv` of a target or
+  judge, is an error. MCP over stdio uses the same function.
+- **Why:** A list of forbidden names always misses one.
+- **Rejected:** Passing everything except `*_API_KEY`.
+- **Trade-off:** A pipeline that needs its own key must read it from its own file.
+
+## D10. Redaction at the boundary
+
+- **Decision:** `redact()` runs on every string of a target's answer or error as soon as it arrives. Graders, cache, database and
+  reports only see the result. The functions that write to the database call it again, which covers datasets, labels and requests. It
+  replaces the values of every `apiKeyEnv` and of secret-like variables with at least 8 characters, and known patterns (`sk-`,
+  `ghp_`, `AKIA`, `Bearer`, and so on). A pattern does not start inside a word, so `src/task-notification.ts` is left
+  alone, but it does start after `\n` in a text that is itself JSON, after `%20` and after a colour of the terminal, where a letter or
+  digit stands before the key. A `sk-` or `Bearer` text without a digit is a word and stays too (`docs/sk-learn-user-guide.md`). It works on strings before they become JSON, and also knows the value of a variable in the way JSON
+  prints it, for programs that print JSON themselves. The patterns stay fast on a hostile megabyte, which a test checks.
+- **Why:** Two places instead of one for each output. A secret with a quote or a backslash looks different inside JSON.
+- **Known limits:** a password in a URL is found up to the next quote or backslash. Two keys of one object that are both secrets become one
+  entry. A secret that was encoded or split is not found. A `Bearer` or `sk-` token without a digit is found only as the value of a
+  variable, because `hasDigit()` takes it for words.
+- **Rejected:** Redaction when writing or exporting: one forgotten path is a leak.
+- **Trade-off:** If an answer must contain something that looks like a key, a grader sees `[REDACTED]`.
+
+## D11. The HTTP server only reads
+
+- **Decision:** Only `GET`, on `127.0.0.1`, with checks of `Host` and `Origin`. Runs start in the CLI. Live updates come from
+  polling `PRAGMA data_version`.
+- **Why:** A suite starts programs. An HTTP route that runs one would let any hole in the browser checks start them.
+- **Rejected:** A "Run" button. WebSocket: SSE is enough for one direction.
+- **Trade-off:** The UI shows, the terminal does.
+
+## D12. Statistics
+
+- **Decision:** Cases are the unit. Sign test for the CI gate, paired bootstrap for the size of a change. Written by hand in about a
+  hundred lines, with a seeded generator.
+- **Why:** See the simulation in METHODOLOGY.md. The formulas are short and easy to explain.
+- **Regression rule:** `pass` to `fail` only, not "fewer than half". The second finds more, but gives a false alarm in 39 % of the
+  comparisons of 24 cases that pass with a probability of 0.9 at `k = 3`, against 1.7 %. A gate that is often wrong gets ignored.
+- **Rejected:** A t-test (the differences are mostly -1, 0 and 1), attempts as units (makes p-values too small), a
+  statistics package.
+- **Trade-off:** Little power with few cases. The report says how many changed cases a significant result needs.
+
+## D13. The golden-queries contract is defined here
+
+- **Decision:** The schema in ARCHITECTURE.md. File lists are found with `files: { list, path }`, not with a query language.
+- **Why:** The file does not exist in repo-intel yet, but the JSON output of its commands does, and two dotted names reach it.
+- **Rejected:** JSONPath, a grader made only for repo-intel.
+- **Trade-off:** If repo-intel later chooses other names, its file or this schema must change.
+
+## D14. DeepSeek specifics in the `openai-compat` target
+
+- **Decision:** `thinking` and `reasoningEffort` are sent only if set; for the judge, `judge.thinking` is `disabled` by default and can
+  be set to `null` to leave it out. Cache hits are read from `prompt_cache_hit_tokens`, then from
+  `prompt_tokens_details.cached_tokens`. `finish_reason: insufficient_system_resource` and an answer of only spaces are errors
+  that are retried. `length` is the error `truncated` if JSON was asked for.
+- **Why:** From the API documentation of 2026-12-27: thinking is on by default, its tokens are billed as output, `temperature` has
+  no effect with it, and in JSON mode an answer that is not JSON is replaced with spaces. `max_tokens` defaults to 8K without
+  thinking, 64K with it, and 128K with the effort `max`.
+- **Rejected:** Recognizing DeepSeek by its host name.
+- **Trade-off:** `seed` is not in DeepSeek's documentation. It is sent only if set, and repeatable answers are not promised.
+- **Also:** `json-schema` uses `z.fromJSONSchema` instead of `ajv`. It throws for `if`/`then`/`else` and external `$ref`, but ignores
+  much else without a word: `{ type: object, required: [a] }` accepts `{}`, and `additionalProperties: false` does nothing next to
+  `allOf` (both checked). So `json-schema.ts` describes the part that is checked completely, and the loader refuses the rest before
+  the run. Its limits: `$ref`, `anyOf` and `oneOf` accept nothing next to them except `$defs`, `definitions` and descriptions; every name
+  in `required` must be in `properties`; there is no `allOf`, `not`, `if` or `prefixItems`. `$defs` are found without `$schema`, but
+  `definitions` only with the `$schema` of draft-07, which in turn does not know `$defs` (checked). In M1, 3.2 million random values against 81,000 random schemas of this part gave the same answer as a small validator written
+  from the specification. If more of JSON Schema is needed, a real validator is better than more exceptions here.
+  It and `regex` run inside `vm` with a time limit, which stops a pattern that never ends (checked).
+- **`max-tokens`** counts `promptTokens + completionTokens`, the whole call. Rejected: only the answer, which `maxTokens` of the request
+  already limits.
+
+## D15. Position towards promptfoo and Evalite
+
+- **Decision:** The README claims only what was checked, and says where promptfoo is the better choice.
+- **Why:** Checked on 2026-12-27:
+  - promptfoo 0.128.0: active, MIT, "now part of OpenAI" by its README. It already runs local programs (`exec:`, without a
+    shell), calls MCP tools directly (`mcp` provider), repeats tests (`--repeat`) and has `cost`, `latency`, `llm-rubric`,
+    `select-best` and `context-recall`.
+  - Evalite 0.19.0: archived on 2026-11-09, deprecated on npm, recommends Langfuse.
+- **So programs and MCP are not what makes this project different.** What is left, and was not found in the promptfoo pages
+  that were read: ranked retrieval metrics (NDCG, MRR) from a golden file, unbiased `pass^k`, paired tests between two runs,
+  prices by time of day, and a cap that is checked before each request. "Not found" is not "does not exist": M5 must search
+  for each of them before the README says so.
+- **Trade-off:** A smaller claim, but one that holds up to verification.
+
+## Forbidden packages
+
+`vitest`, `jest`, `eslint`, `prettier`, `better-sqlite3`, `prisma`, `drizzle-orm`, `react`, `next`,
+`@modelcontextprotocol/sdk`. A test reads every `package.json`.
+
+## Sources
+
+- DeepSeek: [prices](https://api-docs.deepseek.com/quick_start/pricing),
+  [thinking mode](https://api-docs.deepseek.com/guides/thinking_mode),
+  [chat completion](https://api-docs.deepseek.com/api/create-chat-completion),
+  [JSON output](https://api-docs.deepseek.com/guides/json_mode), [updates](https://api-docs.deepseek.com/updates)
+- Holidays: [2026, reprint](https://m.thepaper.cn/newsDetail_forward_31898417),
+  [2027, original, not opened](https://www.gov.cn/zhengce/zhengceku/202611/content_7085102.htm),
+  [2027, summary](https://www.china-briefing.com/news/china-public-holiday-schedule-2027-official-calendar-working-days/)
+- promptfoo: [README](https://github.com/promptfoo/promptfoo), [programs](https://www.promptfoo.dev/docs/providers/custom-script/),
+  [MCP](https://www.promptfoo.dev/docs/providers/mcp/), [command line](https://www.promptfoo.dev/docs/usage/command-line/)
+- Evalite: [repository](https://github.com/mattpocock/evalite)
+- Security: [CVE-2026-58041](https://nvd.nist.gov/vuln/detail/cve-2026-58041),
+  [CVE-2026-126343](https://advisories.gitlab.com/npm/@hono/node-server/CVE-2026-126343/)

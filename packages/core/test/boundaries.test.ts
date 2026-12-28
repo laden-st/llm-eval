@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { test } from "node:test";
+
+const CORE = resolve(import.meta.dirname, "..");
+const ROOT = resolve(CORE, "../..");
+
+/** The list under "Forbidden packages" in docs/DECISIONS.md. */
+const FORBIDDEN = [
+  "vitest",
+  "jest",
+  "eslint",
+  "prettier",
+  "better-sqlite3",
+  "prisma",
+  "drizzle-orm",
+  "react",
+  "next",
+  "@modelcontextprotocol/sdk",
+];
+
+function importsOf(source: string): string[] {
+  const pattern = /\b(?:from|import|require)\s*\(?\s*["'`]([^"'`]+)["'`]/g;
+  return [...source.matchAll(pattern)].map((match) => match[1] ?? "");
+}
+
+function allowedInCore(file: string, specifier: string): boolean {
+  if (specifier.startsWith(".")) return !relative(CORE, resolve(dirname(file), specifier)).startsWith("..");
+  return !specifier.startsWith("@llm-eval/");
+}
+
+test("core imports none of the other packages", () => {
+  const src = join(CORE, "src");
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".ts"));
+  const imports = files.flatMap((name) => {
+    const file = join(src, name);
+    return importsOf(readFileSync(file, "utf8")).map((specifier) => ({ file, specifier }));
+  });
+  assert.ok(
+    imports.some(({ specifier }) => specifier === "zod"),
+    "the search finds imports",
+  );
+  assert.deepEqual(
+    imports.filter(({ file, specifier }) => !allowedInCore(file, specifier)),
+    [],
+  );
+  assert.deepEqual(
+    dependenciesOf(join(CORE, "package.json")).filter((name) => name.startsWith("@llm-eval/")),
+    [],
+  );
+});
+
+test("the check above sees every form of an import", () => {
+  const file = join(CORE, "src", "x.ts");
+  const forms = [
+    'import { a } from "@llm-eval/server";',
+    "import type { A } from '@llm-eval/web';",
+    'import "@llm-eval/cli";',
+    'export * from "../../server/src/index.ts";',
+    'const x = await import("../../cli/src/index.ts");',
+  ];
+  for (const form of forms) {
+    const [specifier] = importsOf(form);
+    assert.ok(specifier !== undefined && !allowedInCore(file, specifier), form);
+  }
+  assert.ok(allowedInCore(file, "./db/open.ts"));
+});
+
+function dependenciesOf(manifest: string): string[] {
+  const parsed = JSON.parse(readFileSync(manifest, "utf8")) as Record<string, Record<string, string> | undefined>;
+  const fields = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
+  // `"x": "npm:react@19"` installs react under another name.
+  return fields.flatMap((field) =>
+    Object.entries(parsed[field] ?? {}).flatMap(([name, version]) => [
+      name,
+      /^npm:(.+?)(?:@[^/]*)?$/.exec(version)?.[1] ?? name,
+    ]),
+  );
+}
+
+test("the forbidden packages are in no package.json", () => {
+  const packages = readdirSync(join(ROOT, "packages")).map((name) => join(ROOT, "packages", name, "package.json"));
+  const manifests = [join(ROOT, "package.json"), ...packages.filter((file) => existsSync(file))];
+  assert.ok(manifests.length >= 2);
+  for (const manifest of manifests) {
+    const found = dependenciesOf(manifest).filter((name) => FORBIDDEN.includes(name));
+    assert.deepEqual(found, [], relative(ROOT, manifest));
+  }
+  const decisions = readFileSync(join(ROOT, "docs", "DECISIONS.md"), "utf8");
+  for (const name of FORBIDDEN) assert.ok(decisions.includes(`\`${name}\``), `${name} is in DECISIONS.md`);
+});

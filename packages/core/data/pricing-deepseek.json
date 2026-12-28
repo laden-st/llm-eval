@@ -1,0 +1,17 @@
+{
+  "source": "https://api-docs.deepseek.com/quick_start/pricing, checked on 2026-12-27",
+  "usdPerMillionTokens": {
+    "deepseek-flash": {
+      "peak": { "cacheHit": 0.006, "cacheMiss": 0.3, "output": 1.2 },
+      "offPeak": { "cacheHit": 0.003, "cacheMiss": 0.15, "output": 0.6 }
+    },
+    "deepseek-v4-pro": {
+      "peak": { "cacheHit": 0.044, "cacheMiss": 1.32, "output": 3.96 },
+      "offPeak": { "cacheHit": 0.022, "cacheMiss": 0.66, "output": 1.98 }
+    }
+  },
+  "peakWindowsUtc": [
+    { "start": "01:00", "end": "04:00" },
+    { "start": "06:00", "end": "10:00" }
+  ]
+}

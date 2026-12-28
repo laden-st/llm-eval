@@ -1,0 +1,118 @@
+# Progress
+
+| Milestone    | Scope                                                                      | Status   | Effort  |
+| ------------ | -------------------------------------------------------------------------- | -------- | ------- |
+| Checkpoint 0 | Versions, architecture, decisions, methodology                             | done     |         |
+| M1           | Workspace, contracts, database, pricing, budget, response cache, redaction | done     | `xhigh` |
+| M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | **next** | `xhigh` |
+| M3           | Judge, statistics, compare, runner, reporters, CLI end to end              |          | `xhigh` |
+| M4           | HTTP API, SSE, UI with 3 screens                                           |          | `high`  |
+| M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       |          | `high`  |
+
+The definition of done of each milestone is in [ARCHITECTURE.md](ARCHITECTURE.md#milestones).
+
+## M1 (2026-12-27): done
+
+Only `packages/core` exists. The file map with one line for each file is in [ARCHITECTURE.md](ARCHITECTURE.md#packages).
+
+New: the workspace files in the root, `packages/core` with 16 source files, 2 data files and 10 test files. Changed: the three documents in
+`docs/` and this file.
+
+### Commands and results
+
+`pnpm typecheck && pnpm lint && pnpm test && pnpm build`, on 2026-12-28, after the last change of the code: exit code 0. 100 tests, all
+passed, none skipped, in 5 s. After it, only documents, `.gitignore` and a comment in `pnpm-workspace.yaml` were changed, so the full
+check was not repeated.
+
+- A type error planted in a test file made `pnpm typecheck` end with 2. The file was removed again.
+- `pnpm build` does nothing yet, because no package has a `build` script. It ends with 0 through `--if-present`.
+- Mutations: one line was broken at a time in a copy, and the test file of that module had to fail. The unchanged copy passed. After
+  the review, all of the 42 tried were caught. They are a choice, not every line.
+- Opening the database: 8 processes that created the same 150 files failed 15 times in 1200 before the retry for WAL, and 0 times in 4800 after.
+- JSON Schema: 3.2 million random values against 81,000 accepted random schemas, no difference to a small validator of our own. With one known
+  mistake put back, the same program found it.
+
+### Review
+
+Two rounds, each by a fresh agent. The fixes of the second round were checked only by the author.
+
+| Round | Found                        | Fixed | Left                               |
+| ----- | ---------------------------- | ----- | ---------------------------------- |
+| 1     | 1 blocker, 7 should, 9 minor | 14    | 1 on purpose, 2 in part: see below |
+| 2     | 8 should, 9 minor            | 15    | 2 in part: see below               |
+
+The blocker: a key after a line break inside a JSON text (`"...\nsk-..."`) was not redacted and reached the database.
+
+Then an external review (2026-12-28). Fixed after it, each with a test that failed before, except the code of SQLite:
+
+- `redactDeep()` lost a `Date` (`{}`), and `canonicalJson()` gave a list with a hole the text of an empty one.
+- `input.command: true` and a missing one were taken for the commands `true` and `undefined`.
+- `maxTokens` has a limit of 1,000,000 (D4), a budget without a cap refuses a sum that is not exact, and an empty suite file is called empty.
+- `cwd` is in the cache key with `/`. Entries of `cli` and `mcp` over stdio that were made before on Windows are not found any more.
+- The retry for WAL compares the low byte of `errcode`, because `node:sqlite` gives extended codes (517 was seen). Not covered by a test.
+
+These fixes were checked only by the author. `createRun()` needed none: it already runs in one `BEGIN IMMEDIATE`. 4 processes with 60 runs each
+and the same new prices had no error; the same steps without the transaction failed 161 times in 240.
+
+Left on purpose:
+
+- Two keys of one object that are both secrets become one entry `[REDACTED]`. Nothing leaks, one value is lost.
+- An input named `__proto__` is dropped without a message.
+- `responseCacheKey()` takes a target. The judge of M3 needs its own function next to it, with the same `hashOf()` and `FORMAT`.
+- `gradersHash` contains `timeoutMs` and `apiKeyEnv` of the judge, so renaming that variable gives "no verdict" and never a wrong one.
+- Looking at a foreign database in WAL mode can leave empty `-shm` and `-wal` files next to it. Its own files stay the same.
+- A message can name an id or a model of the suite.
+
+### Open debt
+
+- For M2: in the test of the `IMMEDIATE` lock (`packages/core/test/db.test.ts`), the helper process often ends with
+  `database is locked` at its own `COMMIT`, because it has no `busy_timeout`. The lock is released by its end then, and the test
+  passes, because it does not look at the exit code of the helper.
+- With a price above about 9,000 USD per million tokens, the bound of a request can end in a `RangeError` and not in a
+  `ConfigError`. The arithmetic is in D4. No milestone has it yet.
+
+### For M2
+
+- `TargetOutput.json` should be parsed from the text after `redact()`. A very deeply nested JSON makes `redactDeep()` throw a
+  `RangeError`; the target has to turn it into `invalid_json`.
+- `cwd` is stored as written, relative to `LoadedSuite.dir`. The check against `--root`, the refusal of `.cmd` and `.bat`, and missing
+  names in `{{name}}` belong to M2.
+- `max-tokens` counts `promptTokens + completionTokens` (D14).
+- The `json-schema` grader uses `z.fromJSONSchema()` on the schema as the loader returns it, without `default`.
+- For M3: call `budget.reserve(() => requestBound(request, pricing, now()))` and start the request as soon as it answers.
+
+### Known weak spots
+
+- Redaction does not find a secret that is encoded, split, or shorter than 8 characters. A `sk-` or `Bearer` key without a digit is found
+  only if it is the value of a variable.
+- The 2027 holidays come from search results that quote the notice, not from the original.
+- DeepSeek does not say which moment of a request sets its price, nor whether weekdays that are free through a swap count as holidays. D5
+  has the assumptions.
+- The upper bound for `--max-cost` is much higher than the real cost, so a run can stop early near the cap.
+- A provider that reports more than the bound can push the spending over the cap; the next request is then refused.
+- With few cases the statistics find only large changes, and the gate does not fail for a few cases that go from 3 of 3 to 1 of 3.
+  METHODOLOGY.md has the numbers; D12 has the reason.
+- A program that exits and leaves a detached child behind: the child stays alive.
+- The SQL of the tables stands twice, in `db/migrations.ts` and in ARCHITECTURE.md. No test compares them. On 2026-12-28 a script found the
+  columns and constraints of all seven equal.
+
+### Not checked
+
+- Linux and macOS: everything ran on Windows only. CI in M5 is the first run there, unless M2 finds a way earlier.
+- `engines` says Node 26.11 or newer; only 26.15.1 was used.
+- A full disk, a network drive, or a database on a file system without WAL.
+- Hono behind the Vite development server, a real call to DeepSeek: everything about it comes from the documentation.
+
+### Environment
+
+The project needs Node 26.11 or newer. Check `node -v` in the shell that is used.
+
+## Checkpoint 0 (2026-12-27)
+
+Files: `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md`, `docs/METHODOLOGY.md`. No code.
+
+How it was checked: small throwaway programs outside this folder, on Node 26.15.1. Results are in the table of
+[DECISIONS.md](DECISIONS.md#checked-at-checkpoint-0-2026-12-27).
+
+A fresh agent recomputed the examples and found them right, and had 15 findings about the rules around them. 14 were fixed as proposed or in a
+simpler way. For the regression rule, the old one was kept and its limits are written down.

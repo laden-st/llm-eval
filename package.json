@@ -1,0 +1,23 @@
+{
+  "name": "llm-eval",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "pnpm -r run typecheck",
+    "lint": "oxlint && oxfmt --check",
+    "format": "oxfmt",
+    "test": "pnpm -r run test",
+    "build": "pnpm -r --if-present run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2"
+  },
+  "engines": {
+    "node": ">=26.11.0"
+  },
+  "packageManager": "pnpm@11.24.0"
+}

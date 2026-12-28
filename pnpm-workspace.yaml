@@ -1,0 +1,5 @@
+packages:
+  - "packages/*"
+
+# On a Node version below `engines.node`, pnpm refuses to install, and also `pnpm run` and every command with `-r`.
+engineStrict: true
