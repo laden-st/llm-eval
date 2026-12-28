@@ -144,7 +144,8 @@ const cliTarget = z
     passEnv,
     targetRevision,
     timeoutMs: timeoutMs.default(30_000),
-    maxOutputBytes: count.default(1_048_576),
+    /** At most 100 MiB: the output becomes one text, and a text of Node has a limit of about 500 MiB. */
+    maxOutputBytes: count.max(104_857_600).default(1_048_576),
   })
   .refine(
     (target) => (target.args === undefined) !== (target.commands === undefined),

@@ -133,7 +133,8 @@ for (const mode of ["EXCLUSIVE", "IMMEDIATE"]) {
     const script = `
       import { DatabaseSync } from "node:sqlite";
       const db = new DatabaseSync(process.argv[1]);
-      db.exec("BEGIN ${mode}");
+      // While we ask again and again, its COMMIT can meet our short read locks.
+      db.exec("PRAGMA busy_timeout = 5000; BEGIN ${mode}");
       console.log("locked");
       setTimeout(() => { db.exec("COMMIT"); db.close(); }, 300);
     `;
@@ -144,7 +145,7 @@ for (const mode of ["EXCLUSIVE", "IMMEDIATE"]) {
     const db = openForTest(t, file);
     assert.equal(pragma(db, "journal_mode"), "wal");
     assert.equal(pragma(db, "user_version"), 1);
-    await exited;
+    assert.deepEqual(await exited, [0, null], "the other process could finish its transaction");
   });
 }
 
@@ -166,7 +167,7 @@ test("the schema is not created twice if another process creates it during the w
   const exited = once(child, "exit");
   await once(child.stdout, "data");
   assert.equal(pragma(openForTest(t, file), "user_version"), 1);
-  await exited;
+  assert.deepEqual(await exited, [0, null]);
 });
 
 test("several processes can create the same files at the same time", async (t) => {

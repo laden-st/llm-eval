@@ -1,15 +1,83 @@
 # Progress
 
-| Milestone    | Scope                                                                      | Status   | Effort  |
-| ------------ | -------------------------------------------------------------------------- | -------- | ------- |
-| Checkpoint 0 | Versions, architecture, decisions, methodology                             | done     |         |
-| M1           | Workspace, contracts, database, pricing, budget, response cache, redaction | done     | `xhigh` |
-| M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | **next** | `xhigh` |
-| M3           | Judge, statistics, compare, runner, reporters, CLI end to end              |          | `xhigh` |
-| M4           | HTTP API, SSE, UI with 3 screens                                           |          | `high`  |
-| M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       |          | `high`  |
+| Milestone    | Scope                                                                      | Status                              | Effort  |
+| ------------ | -------------------------------------------------------------------------- | ----------------------------------- | ------- |
+| Checkpoint 0 | Versions, architecture, decisions, methodology                             | done                                |         |
+| M1           | Workspace, contracts, database, pricing, budget, response cache, redaction | done                                | `xhigh` |
+| M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | **ready for review, not committed** | `xhigh` |
+| M3           | Judge, statistics, compare, runner, reporters, CLI end to end              |                                     | `xhigh` |
+| M4           | HTTP API, SSE, UI with 3 screens                                           |                                     | `high`  |
+| M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       |                                     | `high`  |
 
 The definition of done of each milestone is in [ARCHITECTURE.md](ARCHITECTURE.md#milestones).
+
+## M2 (2026-12-28): ready for review, not committed
+
+New in `packages/core/src`: `template.ts`, `process.ts`, `targets/` (`openai.ts`, `cli.ts`, `mcp.ts`, `answer.ts`), `graders/`
+(`deterministic.ts`, `retrieval.ts`, `citations.ts`). New in `test`: one file for each part, and `mcp-mock.ts`, a server with
+`@modelcontextprotocol/server` that is started over stdio and served over HTTP. Changed: `suite.ts` (fills all templates, `warnings`),
+`contracts.ts` (upper limit of `maxOutputBytes`), `index.ts`, `test/db.test.ts`, `test/suite.test.ts` (inputs that the templates need),
+`test/helpers.ts`, `package.json`, the lockfile, and the documents.
+
+New dependencies: `@modelcontextprotocol/client` 2.6.0, and `@modelcontextprotocol/server` 2.6.0 for tests.
+
+### Commands and results
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`, on 2026-12-28, after the last change of the code, started at the same time:
+exit code 0 each. 183 tests, all passed, none skipped, in 23 s. After it, only this file was changed.
+
+- The debt of M1 is closed: the helper process of the lock tests has a `busy_timeout`, and its exit code is checked. Without the
+  `busy_timeout`, the new check failed in 3 of 6 runs, with it in 0 of 6.
+- `killTree()` on Windows: 168 kills with 16 at the same time gave no false alarm and left nothing behind. `taskkill` alone answered 255
+  in 12 of 168.
+
+### Review
+
+Two rounds, each by a fresh agent. The fixes of the second round were checked only by the author: 12 of them were undone one at a time
+in a copy, and a test had to fail. All 12 did, and the unchanged copy passed.
+
+| Round | Found                         | Fixed | Left                                                                   |
+| ----- | ----------------------------- | ----- | ---------------------------------------------------------------------- |
+| 1     | 1 blocker, 10 should, 9 minor | 18    | 2 in part: the 5 minutes of `fetch`, the `logger` without a test       |
+| 2     | 5 should, 4 minor             | 7     | 2 in part: a grandchild without its parent, three lines without a test |
+
+The blocker: `taskkill` answers 255 if one process of the tree ends by itself during the kill. This was taken for a failure, so a
+timeout had a wrong message and the tests failed now and then. The second round found, among others, that an answer with `\r` made the
+citation grader need quadratic time (20 s for 200,000 characters), and that Ctrl+C was ignored while connecting over HTTP.
+
+### Known weak spots
+
+- **Linux and macOS:** the way through `ps` was never run. Only reading its output is tested, with lines from a real Ubuntu.
+- `fetch` gives up after 5 minutes without headers, although `timeoutMs` can be an hour. The message says so.
+- After a crash of an MCP server, all later cases of the run fail. A server over stdio that speaks only the protocol of 2026-07-28 is refused (D16).
+- A program or server that ends by itself and leaves a detached child: the child stays alive. The same is true for the child of a process
+  in the middle of the tree that ended before the timeout, and nothing says so.
+- If the stream of one MCP answer over HTTP breaks, the call waits until its timeout. The message has the reason.
+- `ServerProcess` in `targets/mcp.ts` needs a private field of the MCP SDK (D8). Check it with each new version.
+- `citations` does not notice an invented file without a dot or a slash (`[Makefil:10]`) or directly after a word, and takes `[v1.2:10]` for
+  a citation.
+- Not covered by a test: the empty `logger` for the SDK, that a server that has ended is not killed again, and the last look into the pipes
+  after our process was busy.
+
+### Not checked
+
+- Linux and macOS, above all `killTree()`. The Ubuntu on this machine has no Node.
+- A real API, a real MCP server of somebody else.
+- Node 26.11 to 26.14; only 26.15.1 was used.
+- The wait of 5 minutes in `fetch`: read in the source of Node, not waited for.
+
+### For M3
+
+- Before the first call: `prepareProgram()` for a `cli` target and for `mcp` over stdio (it needs `--root` and `apiKeyNames()`), `loadManifest()` for
+  `citations`, and the `warnings` of the loader to `stderr`.
+- Order for an attempt: `fillTarget()` for the key of the cache, lookup, call, `rankedFiles()`, graders. `rankedFiles()` can throw a `TargetError`; do
+  not cache such an answer.
+- Budget: `callChat({ onRequest })` waits before each request. There, call
+  `budget.reserve(() => requestBound(request, pricing, now()))` and throw if it is `null`. The function that it returns gets the tokens
+  for `settle()`, or `null` for `settleUnknown()`. `MAX_TRIES` is what `estimateRun()` needs for `times`.
+- The judge can use `callChat()` as it is: `ChatModel` accepts its settings, with `thinking: null` too.
+- `gradeDeterministic()` wants the cost at the peak price, also for a cached answer.
+- Call `session.close()` in every case, also after an abort. It can reject; that is a message for the user and no failed attempt.
 
 ## M1 (2026-12-27): done
 
@@ -65,21 +133,8 @@ Left on purpose:
 
 ### Open debt
 
-- For M2: in the test of the `IMMEDIATE` lock (`packages/core/test/db.test.ts`), the helper process often ends with
-  `database is locked` at its own `COMMIT`, because it has no `busy_timeout`. The lock is released by its end then, and the test
-  passes, because it does not look at the exit code of the helper.
 - With a price above about 9,000 USD per million tokens, the bound of a request can end in a `RangeError` and not in a
   `ConfigError`. The arithmetic is in D4. No milestone has it yet.
-
-### For M2
-
-- `TargetOutput.json` should be parsed from the text after `redact()`. A very deeply nested JSON makes `redactDeep()` throw a
-  `RangeError`; the target has to turn it into `invalid_json`.
-- `cwd` is stored as written, relative to `LoadedSuite.dir`. The check against `--root`, the refusal of `.cmd` and `.bat`, and missing
-  names in `{{name}}` belong to M2.
-- `max-tokens` counts `promptTokens + completionTokens` (D14).
-- The `json-schema` grader uses `z.fromJSONSchema()` on the schema as the loader returns it, without `default`.
-- For M3: call `budget.reserve(() => requestBound(request, pricing, now()))` and start the request as soon as it answers.
 
 ### Known weak spots
 
@@ -92,7 +147,6 @@ Left on purpose:
 - A provider that reports more than the bound can push the spending over the cap; the next request is then refused.
 - With few cases the statistics find only large changes, and the gate does not fail for a few cases that go from 3 of 3 to 1 of 3.
   METHODOLOGY.md has the numbers; D12 has the reason.
-- A program that exits and leaves a detached child behind: the child stays alive.
 - The SQL of the tables stands twice, in `db/migrations.ts` and in ARCHITECTURE.md. No test compares them. On 2026-12-28 a script found the
   columns and constraints of all seven equal.
 

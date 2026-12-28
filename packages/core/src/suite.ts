@@ -8,6 +8,7 @@ import type { Case, Grader, Suite } from "./contracts.ts";
 import { loadPricing, priceOf } from "./pricing/snapshot.ts";
 import type { Pricing } from "./pricing/snapshot.ts";
 import { parseJson, readJson, readText, readYaml, validate } from "./read-file.ts";
+import { checkTemplates } from "./template.ts";
 
 export interface LoadedSuite {
   /** As written, with defaults. Paths in it are relative to `dir`. */
@@ -18,6 +19,8 @@ export interface LoadedSuite {
   pricing: Pricing;
   suiteHash: string;
   gradersHash: string;
+  /** To be shown before the run. They do not stop it. */
+  warnings: string[];
 }
 
 /** Reads a suite with its dataset, prices and holidays. Whatever is wrong with them is a `ConfigError`. */
@@ -34,12 +37,13 @@ export function loadSuite(file: string): LoadedSuite {
     suite.holidays === undefined ? undefined : resolve(dir, suite.holidays),
   );
 
+  const templates = suite.targets.map((target) => checkTemplates(target, cases));
   const problems = suite.graders.flatMap((grader) => [
     ...cases.flatMap((one) => missingExpectation(grader, one)),
     ...missingUsage(grader, suite, pricing),
     ...missingFiles(grader, suite),
   ]);
-  problems.push(...unknownCommands(suite, cases));
+  problems.push(...templates.flatMap((one) => one.problems));
   if (problems.length > 0) {
     throw new ConfigError([`${normalizePath(path)}:`, ...new Set(problems)].join("\n  "));
   }
@@ -51,6 +55,7 @@ export function loadSuite(file: string): LoadedSuite {
     pricing,
     suiteHash: hashOf({ ...suite, cases }),
     gradersHash: hashOf(suite.graders),
+    warnings: templates.flatMap((one) => one.warnings),
   };
 }
 
@@ -134,16 +139,6 @@ function missingFiles(grader: Grader, suite: Suite): string[] {
     const commands = target.type === "cli" && target.commands ? Object.values(target.commands) : [target];
     if (commands.every(({ files }) => files !== undefined)) return [];
     return [`target ${target.id}: the grader ${grader.type} needs files, for each command if there are several`];
-  });
-}
-
-function unknownCommands(suite: Suite, cases: Case[]): string[] {
-  return suite.targets.flatMap((target) => {
-    if (target.type !== "cli" || !target.commands) return [];
-    const names = new Set(Object.keys(target.commands));
-    return cases
-      .filter(({ input }) => typeof input["command"] !== "string" || !names.has(input["command"]))
-      .map(({ id }) => `case ${id}: input.command is not one of the commands of the target ${target.id}`);
   });
 }
 

@@ -6,10 +6,10 @@ import type { TestContext } from "node:test";
 
 import { openDatabase } from "../src/index.ts";
 
-const cleanups = new WeakMap<TestContext, (() => void)[]>();
+const cleanups = new WeakMap<TestContext, (() => void | Promise<void>)[]>();
 
 /** After the test, the last one first. `t.after` starts with the first, and Windows does not delete an open file. */
-function cleanUp(t: TestContext, work: () => void): void {
+export function cleanUp(t: TestContext, work: () => void | Promise<void>): void {
   const known = cleanups.get(t);
   if (known) {
     known.push(work);
@@ -17,16 +17,30 @@ function cleanUp(t: TestContext, work: () => void): void {
   }
   const list = [work];
   cleanups.set(t, list);
-  t.after(() => {
-    for (const one of list.toReversed()) one();
+  t.after(async () => {
+    await list.toReversed().reduce(async (before, one) => {
+      await before;
+      await one();
+    }, Promise.resolve());
   });
 }
 
 /** A folder that is removed after the test. */
 export function tempFolder(t: TestContext): string {
   const folder = mkdtempSync(join(tmpdir(), "llm-eval-"));
-  cleanUp(t, () => rmSync(folder, { recursive: true, force: true }));
+  // With retries: Windows needs a moment after a process with this cwd was killed, also for its console.
+  cleanUp(t, () => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   return folder;
+}
+
+/** Makes `taskkill` and `ps` impossible to find until the end of the test. */
+export function hideKillTools(t: TestContext): void {
+  const name = process.platform === "win32" ? "SystemRoot" : "PATH";
+  const before = process.env[name];
+  process.env[name] = tempFolder(t);
+  cleanUp(t, () => {
+    process.env[name] = before;
+  });
 }
 
 /** Writes files into a new folder and returns its path. A value that is not a string is written as JSON. */

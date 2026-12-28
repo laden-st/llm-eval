@@ -197,5 +197,6 @@ least as many bytes as the prompt has tokens. If a provider reports more, the ru
 `costPerPass` and `max-cost-usd` use the cost and not the spending, because otherwise a repeated run would look free and a run at
 peak would look like a regression.
 
-**Latency** percentiles use the nearest rank: the value at place `ceil(q * n)` of the sorted list. Only answers count that were
+**Latency** of an answer is the time of the request, program or call that gave it, without the retries before it and the waits between them.
+Its percentiles use the nearest rank: the value at place `ceil(q * n)` of the sorted list. Only answers count that were
 made in this run, not cached ones. With fewer than 20 of them, p95 is the maximum, and with fewer than 100, p99 is.

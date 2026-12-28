@@ -159,14 +159,29 @@ Differences from the initial plan:
 - **A parent that exits first:** if a detached child keeps the pipes open, the callback of `execFile` waits for its timeout and then
   comes without an error, and `taskkill` cannot find the tree any more. So `runProgram()` finishes 500 ms after `exit`, and our own
   timer decides what a timeout is. That child stays alive; the README has to say so.
-- **MCP over stdio** is started by the SDK, not by `runProgram()`. Program, `cwd` and variables are checked by the same functions, and
-  `killTree()` gets the `pid` of the transport.
+- **A program that is stopped:** its pipes are paused first. More output would reach the limit of `execFile`, which kills only the parent,
+  and then `taskkill` could not find the children any more.
+- **What `taskkill` answers:** 0; 128 if the process has already ended, whose children cannot be found then; and 255 also if one process of the
+  tree ended by itself during the kill (12 of 168 runs with 16 at the same time, and nothing was left). Its text is in the language of
+  the system, so we read only the ids in it and look whether those processes are gone. If we cannot be sure, the error message says so.
+- **MCP over stdio** is started by the SDK, not by `runProgram()`. Program, `cwd` and variables are checked by the same function,
+  `prepareProgram()`. The SDK also closes the connection by itself, after a failed start and after a message that is too long, and forgets
+  the `pid` then. So `killTree()` runs inside `close()` of the transport, whoever calls it (found in M2: the children of a server that did
+  not answer stayed alive). The price: a server over stdio is killed and not asked to end.
+- **The process of the MCP SDK** is in a private field, `_process`, and we take it from there. Without it, a server that writes without an end
+  kept our process so busy that no timeout came (44 s instead of 1.5 s in the review of M2), and a server that ended while its child held the pipes
+  was not noticed. If a new version of the SDK moves the field, the start fails with a message, and the tests with it.
 - **`.cmd` and `.bat`:** `execFile` throws `EINVAL` for them, synchronously. We refuse them earlier with a message that names the
   way out: `program: node` and the path of the script. For MCP this check is needed even more, because the SDK depends on
-  `cross-spawn`, which can start such files through `cmd.exe`.
+  `cross-spawn`, which starts such files through `cmd.exe`, also for a name without an extension such as `npm`.
+- **Finding a program on Windows:** only an `.exe` or `.com`, by its whole path, from `PATH` or relative to `cwd` if the name has a slash. Without
+  that, `execFile` and `cross-spawn` look into `cwd` before `PATH` (checked, unless `NoDefaultCurrentDirectoryInExePath` is set), so a
+  `git.exe` in a checked-out repository would be started.
 - **Rejected:** `spawn` with `detached` and a kill of the process group on POSIX. It is cleaner, but `execFile` does not pass
   `detached` on, and the initial plan allows only `execFile`.
-- **Trade-off:** Between `ps` and the kill, a new child can appear. Not tried on Linux or macOS yet.
+- **Trade-off:** Between `ps` and the kill, a new child can appear. What was started by a process in the middle of the tree that has already ended
+  cannot be found on either system, and we do not notice it (checked on Windows in the review of M2). A job object of Windows would
+  find it, but needs native code. Not tried on Linux or macOS yet.
 
 ## D9. Child processes get an allowlist of variables
 
@@ -175,6 +190,8 @@ Differences from the initial plan:
   judge, is an error. MCP over stdio uses the same function.
 - **Why:** A list of forbidden names always misses one.
 - **Rejected:** Passing everything except `*_API_KEY`.
+- **The MCP SDK** adds variables of its own choice to those it is given. All of them are on our list, which a test checks. An `apiKeyEnv` with a
+  name from the list, such as `USERNAME`, is refused, because every program would get it.
 - **Trade-off:** A pipeline that needs its own key must read it from its own file.
 
 ## D10. Redaction at the boundary
@@ -228,6 +245,9 @@ Differences from the initial plan:
 - **Why:** From the API documentation of 2026-12-27: thinking is on by default, its tokens are billed as output, `temperature` has
   no effect with it, and in JSON mode an answer that is not JSON is replaced with spaces. `max_tokens` defaults to 8K without
   thinking, 64K with it, and 128K with the effort `max`.
+- **Since M2:** The finish reason `aborted` ("if the generation was interrupted", documentation of 2026-12-28) is treated like
+  `insufficient_system_resource`: `truncated`, and tried again. `length` with a blank answer is `truncated` too and not tried again, because
+  thinking has used up `maxTokens` and would do so again.
 - **Rejected:** Recognizing DeepSeek by its host name.
 - **Trade-off:** `seed` is not in DeepSeek's documentation. It is sent only if set, and repeatable answers are not promised.
 - **Also:** `json-schema` uses `z.fromJSONSchema` instead of `ajv`. It throws for `if`/`then`/`else` and external `$ref`, but ignores
@@ -254,6 +274,19 @@ Differences from the initial plan:
   prices by time of day, and a cap that is checked before each request. "Not found" is not "does not exist": M5 must search
   for each of them before the README says so.
 - **Trade-off:** A smaller claim, but one that holds up to verification.
+
+## D16. MCP: one session, and which protocol it speaks
+
+- **Decision:** `openMcp()` makes one session for a run and does not connect again. Over HTTP the client asks the server which protocol it speaks
+  (`versionNegotiation: auto`); over stdio it uses the handshake with `initialize` of 2025.
+- **Why:** The default of the SDK is the old handshake, which a server that speaks only the protocol of 2026-07-28 refuses (checked with
+  2.6.0). Over stdio, `auto` sends its question as the first message, and the documentation of the SDK names servers that end when they do not know
+  it. For its own transport the SDK asks a second process, which we could not kill with its children; for ours it would not.
+- **Also:** The SDK gets an empty `logger`, because by default it writes to our console, where nothing is redacted.
+- **Rejected:** A new session for each case: the start of a small Node server took about 0.4 s here. A second try after a break: a server that crashes is a
+  finding.
+- **Trade-off:** A server over stdio that speaks only the new protocol is refused; the other way round, some old ones would be. After a crash,
+  all later cases of the run fail.
 
 ## Forbidden packages
 

@@ -38,7 +38,10 @@ const mcpHttp = {
 const rubric = { type: "llm-judge", mode: "rubric", criteria: ["Is it polite?"], judge };
 
 /** For suites with an openai-compat target, which has no files. */
-const textSuite = { cases: [{ id: "a", input: {}, expected: { text: "x" } }], graders: [{ type: "exact" }] };
+const textSuite = {
+  cases: [{ id: "a", input: { question: "?" }, expected: { text: "x" } }],
+  graders: [{ type: "exact" }],
+};
 
 function load(t: TestContext, changes: Record<string, unknown>, files: Record<string, unknown> = {}) {
   const suite = {
@@ -200,7 +203,7 @@ test("a suite has either a dataset or cases, and a grader that can fail", (t) =>
 });
 
 test("a case without the expectation of a grader is refused", (t) => {
-  const bare = { id: "bare", input: {} };
+  const bare = { id: "bare", input: { query: "x" } };
   const needs = (grader: object) => refusal(t, { cases: [bare], graders: [grader] });
   assert.match(needs({ type: "exact" }), /case bare: the grader exact needs expected\.text/);
   assert.match(needs({ type: "must-exclude-files" }), /needs expected\.mustExcludeFiles/);
@@ -247,11 +250,24 @@ test("input.command must be a text: true and a missing one do not name the comma
   const { args, files, ...shared } = cliTarget;
   const targets = [{ ...shared, commands: { true: { args, files }, undefined: { args, files } } }];
   const withInput = (input: object) => ({ targets, cases: [{ ...goldenCase, input }] });
-  load(t, withInput({ command: "true" }));
-  load(t, withInput({ command: "undefined" }));
-  for (const input of [{ command: true }, {}]) {
+  load(t, withInput({ command: "true", query: "x" }));
+  load(t, withInput({ command: "undefined", query: "x" }));
+  for (const input of [{ command: true, query: "x" }, { query: "x" }]) {
     assert.match(refusal(t, withInput(input)), /input\.command is not one of the commands/);
   }
+});
+
+test("a missing name stops the suite before the first call, and a value like an option only gives a warning", (t) => {
+  const { args, ...shared } = cliTarget;
+  const risky = { ...shared, id: "risky", args: ["cli.ts", "{{query}}"] };
+  const cases = [{ ...goldenCase, input: { query: "--db=x" } }];
+  assert.match(
+    refusal(t, { targets: [cliTarget, risky], cases: [{ ...goldenCase, input: {} }] }),
+    /case auth-login-search: input\.query is missing \(target tool\)\n.*\(target risky\)/,
+  );
+  const { warnings } = load(t, { targets: [{ ...shared, args }, risky], cases });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0] ?? "", /^target risky: .* can take it for an option \(case auth-login-search\)$/);
 });
 
 test("paths are normalized, and both relevance fields must name the same files", (t) => {
@@ -260,12 +276,12 @@ test("paths are normalized, and both relevance fields must name the same files",
     relevantFiles: ["./a.ts"],
     gradedRelevance: { "a.ts": 2, "b.ts": 0 },
   };
-  const [one] = load(t, { cases: [{ id: "a", input: {}, expected }] }).cases;
+  const [one] = load(t, { cases: [{ id: "a", input: { query: "x" }, expected }] }).cases;
   assert.deepEqual(one?.expected.mustIncludeFiles, ["src/a.ts"]);
   assert.deepEqual([...relevanceOf(one.expected)], [["a.ts", 2]]);
   assert.deepEqual([...relevanceOf({ relevantFiles: ["x.ts"] })], [["x.ts", 1]]);
 
-  const refused = (wrong: object) => refusal(t, { cases: [{ id: "a", input: {}, expected: wrong }] });
+  const refused = (wrong: object) => refusal(t, { cases: [{ id: "a", input: { query: "x" }, expected: wrong }] });
   assert.match(refused({ relevantFiles: ["a.ts"], gradedRelevance: { "b.ts": 1 } }), /must be the same/);
   assert.match(refused({ mustIncludeFiles: ["a.ts", "./a.ts"] }), /listed twice/);
   assert.match(refused({ mustExcludeFiles: ["./"] }), /mustExcludeFiles\[0\]/);
@@ -348,7 +364,8 @@ test("thinking of the judge is disabled by default, and null leaves it out", (t)
 });
 
 test("max-cost-usd without a price and max-tokens without token counts are refused", (t) => {
-  const cost = { graders: [{ type: "max-cost-usd", max: 0.01 }] };
+  const cases = [{ ...goldenCase, input: { query: "x", question: "x" } }];
+  const cost = { cases, graders: [{ type: "max-cost-usd", max: 0.01 }] };
   assert.match(
     refusal(t, { ...cost, targets: [{ ...apiTarget, model: "unknown" }] }),
     /needs a price for the model unknown/,
@@ -375,7 +392,7 @@ test("the names of all keys are collected", (t) => {
   const { suite } = load(t, {
     targets: [apiTarget, mcp, cliTarget],
     graders: [rubric, { type: "contains" }],
-    cases: [{ id: "a", input: {}, expected: { contains: ["x"] } }],
+    cases: [{ id: "a", input: { question: "x", query: "x" }, expected: { contains: ["x"] } }],
   });
   assert.deepEqual(apiKeyNames(suite), ["DEEPSEEK_API_KEY", "MCP_KEY", "JUDGE_API_KEY"]);
 });
@@ -396,5 +413,5 @@ test("hashes: the case without its id and tags, the graders with their limits, t
   const withDataset = (query: string) =>
     load(t, { cases: undefined, dataset: "d.json" }, { "d.json": [{ ...goldenCase, input: { query } }] }).suiteHash;
   assert.notEqual(withDataset("a"), withDataset("b"));
-  assert.notEqual(load(t, { cases: [{ ...goldenCase, input: {} }] }).suiteHash, one.suiteHash);
+  assert.notEqual(load(t, { cases: [{ ...goldenCase, input: { query: "x" } }] }).suiteHash, one.suiteHash);
 });

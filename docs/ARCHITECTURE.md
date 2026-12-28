@@ -1,6 +1,6 @@
 # Architecture
 
-Status: M1 is built (`packages/core`, without targets, graders, statistics and runner). The rest is the design from
+Status: M1 and M2 are built (`packages/core`, without judge, statistics, runner and reporters). The rest is the design from
 Checkpoint 0 (2026-12-27). When code and this document disagree, the code is right and this document gets fixed in the same
 commit.
 
@@ -39,7 +39,7 @@ suite.yaml + dataset.json
 Only `packages/core` exists; each of the others is created by the milestone that needs it. `core` never imports `server`, `web`
 or `cli`: `packages/core/test/boundaries.test.ts` reads the imports and holds this.
 
-Files of `packages/core/src`; those of M2 and M3 are planned. One file, one job; functions and plain objects, no container and no
+Files of `packages/core/src`; those of M3 are planned. One file, one job; functions and plain objects, no container and no
 base classes. `index.ts` exports what the other packages may use.
 
 | Path                                                         | Job                                                                                      | Milestone |
@@ -55,9 +55,12 @@ base classes. `index.ts` exports what the other packages may use.
 | `db/runs.ts`, `db/response-cache.ts`                         | The queries                                                                              | M1        |
 | `pricing/snapshot.ts`, `pricing/peak.ts`                     | Price list, cost and upper bound of a call; peak or off-peak                             | M1        |
 | `pricing/budget.ts`, `pricing/estimate.ts`                   | Reservations against `--max-cost`, the estimate before a run                             | M1        |
-| `template.ts`                                                | Fills `{{name}}` in messages and arguments                                               | M2        |
-| `targets/openai.ts`, `targets/cli.ts`, `targets/mcp.ts`      | One function each: input in, `TargetOutput` out                                          | M2        |
-| `process.ts`                                                 | `runProgram()`: execFile, limits, `killTree()`, child env                                | M2        |
+| `template.ts`                                                | Fills `{{name}}` in messages and arguments, checks it for all cases                      | M2        |
+| `process.ts`                                                 | `prepareProgram()`: program, cwd, child env; `runProgram()`: limits; `killTree()`        | M2        |
+| `targets/openai.ts`                                          | `callChat()`: one answer of an OpenAI-compatible API, with retries                       | M2        |
+| `targets/cli.ts`                                             | `callCli()`: one run of a program                                                        | M2        |
+| `targets/mcp.ts`                                             | `openMcp()`: one session for a run, with `call()` and `close()`                          | M2        |
+| `targets/answer.ts`                                          | JSON of an answer, its ranked files, quotes for error messages                           | M2        |
 | `graders/deterministic.ts`, `retrieval.ts`, `citations.ts`   | Pure functions from output and expectation to a grade                                    | M2        |
 | `graders/judge.ts`                                           | Rubric and pairwise judge                                                                | M3        |
 | `stats/aggregate.ts`, `stats/compare.ts`, `stats/random.ts`  | Metrics of a run, paired diff, seeded generator                                          | M3        |
@@ -100,7 +103,7 @@ k: 1
 targets:
   - id: repo-intel
     type: cli
-    program: node # `node` means the running Node; otherwise an executable, never .cmd or .bat
+    program: node # `node` means the running Node; otherwise an executable, never .cmd or .bat (D8)
     cwd: . # must stay inside --root
     commands: # chosen by input.command; `args:` alone if there is only one shape
       search:
@@ -112,7 +115,7 @@ targets:
     passEnv: [LANG] # more variables for the program, no secrets
     targetRevision: abc1234 # allows caching; change it with the program
     timeoutMs: 30000
-    maxOutputBytes: 1048576
+    maxOutputBytes: 1048576 # stdout and stderr together, at most 100 MiB
 graders:
   - { type: must-include-files }
   - { type: recall, k: 5, min: 0.8 } # with `min` it decides pass or fail
@@ -126,8 +129,11 @@ graders:
   secret-like name, or the `apiKeyEnv` of any target or judge, is a load error; names are compared without case.
 - `targetRevision` (`cli` and `mcp`) is any text that changes together with the program or server, such as a commit. Without it,
   the answers are not cached (D7). YAML reads a revision of digits only as a number, so put it in quotes.
-- `{{name}}` is replaced inside one array element. A value never becomes two arguments. A missing name is an error
-  before the first call.
+- `{{name}}` is replaced inside one array element. A value never becomes two arguments, and `{{x}}` inside a value stays as it is. In
+  `arguments` of an `mcp` target, a text that is only one placeholder gets the value with its type, so `"{{limit}}"` can become a number.
+- The loader fills every template for every case and target. A missing name is an error before the first call, and so is a placeholder where
+  nothing is filled in: in `args` of an MCP server, which is started once for all cases, and in the keys of `arguments`. There is no way to write
+  `{{x}}` literally. If a value of a `cli` target starts with `-` and there is no `--` before it, `LoadedSuite.warnings` says so.
 
 `openai-compat` target: `baseUrl` (`https:`, or `http:` on this machine, without a user, password, query or fragment, because a key would be stored with it), `apiKeyEnv` (the name of a
 variable, never a value), `model`, `messages`, `maxTokens` (at most 1,000,000, see D4), all required, and optional `temperature`, `topP`, `seed`,
@@ -207,10 +213,26 @@ interface TargetOutput {
 }
 ```
 
-The ranked files are taken from `json` after the cache lookup, so a corrected `files:` mapping works on cached answers too.
+The ranked files are taken from `json` with `rankedFiles()` after the cache lookup, so a corrected `files:` mapping works on cached
+answers too. `list` and `path` can be dotted: `result.hits`. An answer without that list is an error, not an empty list.
 
 A target returns this or throws `TargetError` with a `code`: `timeout`, `output_limit`, `exit_code`, `http_status`,
-`network`, `blank_output`, `truncated`, `invalid_json`, `tool_error`, `aborted`.
+`network`, `blank_output`, `truncated`, `invalid_json`, `tool_error`, `aborted`. What the user has to repair, such as a variable that is not
+set or a program that cannot be started, is a `ConfigError`.
+
+- `json` is parsed from the redacted text and redacted again, because an escape such as `\u002d` can hide a key in the text. If that
+  finds something, `text` is made from `json`. More than 500 levels are `invalid_json`: the recursion in `redactDeep()` ends somewhere
+  above 2000.
+- `cli`: `text` is `stdout`. An exit code other than 0 is an error and shows the end of `stderr`. With `files`, a `stdout` that is not JSON is an
+  error. `stdin` is empty.
+- `mcp`: `text` is all text blocks and the texts of embedded files, joined with line breaks. Pictures and other blocks are left out; an
+  answer of only such blocks is `blank_output`. `json` is the structured content, or the text if it is JSON. `isError` and a refused call are
+  `tool_error`, an answer that is not of the protocol is `invalid_json`.
+- An answer over HTTP can have 32 MiB, a message over stdio 10 MB (the limit of the SDK).
+- An error message quotes the end of what the other side said, after redaction. Of a program or server that was stopped, only whole
+  lines: half a key would not be found.
+- `openai-compat`: `json` is there whenever the text is JSON. With `json_object`, anything else is `invalid_json`. `latencyMs` is the
+  time of the request that was answered, without retries and waits.
 
 ### Grade
 
@@ -222,7 +244,7 @@ If a judge call fails after its retries, or does not fit into the budget, nobody
 
 | Type                                           | Needs                                                              | Result                                                                                                                                                                                                           |
 | ---------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `exact`, `contains`, `regex`                   | `expected.text`, `contains`, `regex`                               | pass or fail                                                                                                                                                                                                     |
+| `exact`, `contains`, `regex`                   | `expected.text`, `contains`, `regex`                               | pass or fail; `exact` counts every character, also the line break that a program prints at the end                                                                                                               |
 | `json-schema`                                  | `expected.jsonSchema` or `schema` of the grader                    | pass or fail, with the paths of the errors                                                                                                                                                                       |
 | `max-latency-ms`, `max-cost-usd`, `max-tokens` | `max`                                                              | pass or fail; a cached answer keeps its own numbers, cost is at peak price, a load error if a target of the suite cannot tell: `max-cost-usd` needs a model with a price, `max-tokens` an `openai-compat` target |
 | `must-include-files`, `must-exclude-files`     | the lists of the case, optional `k`                                | pass or fail, with the files that are wrong                                                                                                                                                                      |
@@ -231,13 +253,25 @@ If a judge call fails after its retries, or does not fit into the budget, nobody
 | `llm-judge`                                    | `mode: rubric` with `criteria`, or `mode: pairwise` with `against` | see METHODOLOGY.md                                                                                                                                                                                               |
 
 `max-tokens` counts `promptTokens + completionTokens`. Cache hits are a part of the first and reasoning tokens of the second, so
-neither is added again.
+neither is added again. If an API does not report its tokens, `max-tokens` and `max-cost-usd` fail and say why.
+
+`k` counts different files: a file that comes twice has only its first place.
+
+In `citations`, brackets with a path, a colon and line numbers are a citation. It fails if the file or the lines do not exist, or if the lines of a
+known file are written in another way (`[src/a.ts:10-20, 30]`). A path that is not in the manifest is taken for one if it has a letter, a dot or a
+slash and no space, and does not stand directly after a word. So `[12:30]`, `list[self.start:10]` and `[10.0.0.1:8080]` do not count, but
+neither does an invented `[Makefil:10]`. The details show the first 20 wrong ones and their number.
 
 ### Limits of a run
 
-`--concurrency` is 4 by default and at most 16. An API request is tried at most 3 times, for 429, 5xx, a lost connection,
-`insufficient_system_resource` and a blank answer, with a growing random delay or `Retry-After`. Programs and MCP tools are not
-tried again. A run uses one MCP connection. Ctrl+C stops new attempts, aborts the running ones and leaves an `incomplete` run.
+`--concurrency` is 4 by default and at most 16. An API request is tried at most 3 times, for 429, 5xx, a lost connection, the finish reasons
+`insufficient_system_resource` and `aborted`, and a blank answer. Before a retry it waits a random time of up to 1 s, then 2 s, or longer if
+`Retry-After` asks for it. If that is more than 60 s, the attempt ends. A timeout, a refused redirect and a blank answer that reached
+`maxTokens` are not tried again. `fetch` waits at most 5 minutes for the headers, whatever `timeoutMs` says.
+
+Programs and MCP tools are not tried again. A run uses one MCP connection; if it breaks, the calls after it are errors too. If only the
+stream of one answer over HTTP breaks, the SDK does not end the call: it ends with `timeout`, and the message has the reason. Ctrl+C stops
+new attempts, aborts the running ones and leaves an `incomplete` run.
 
 ## Database
 
@@ -368,8 +402,9 @@ then `incomplete`. Summaries are computed from these rows when read, so there is
    running, the run stops with `budget`. `reserve()` takes a function and calls it each time it asks, because the peak can begin
    during the wait and double the bound.
 4. After the answer, the reservation is replaced by the actual cost. If the outcome is unknown (timeout, lost
-   connection), the whole reservation counts as spent.
-5. Every retry is a request with its own reservation.
+   connection, 5xx, no token counts), the whole reservation counts as spent. A request that was refused with 4xx or never sent costs nothing.
+5. Every retry is a request with its own reservation. `callChat()` has the hook `onRequest` for this: it waits for it before each request and
+   tells it afterwards the tokens, or `null` if the outcome is unknown.
 6. Without `--max-cost` the budget only counts. A sum above `Number.MAX_SAFE_INTEGER` nUSD is then an error, because it would not be exact.
 
 `--max-cost` with a model that has no price is an error before the first call.
@@ -430,7 +465,7 @@ and every web page open in the user's browser.
 
 | Threat                                                   | Defence                                                                                                                                                                                      | Test                                                                                     |
 | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Shell injection from a dataset (`; echo PWNED`)          | `execFile` with an array and `shell: false`; `.cmd` and `.bat` refused                                                                                                                       | M2: the text arrives as one argument                                                     |
+| Shell injection from a dataset (`; echo PWNED`)          | `execFile` with an array and `shell: false`; `.cmd` and `.bat` refused, also those that Windows would find for a name without an extension                                                   | M2: the text arrives as one argument                                                     |
 | Option injection (`--db=...` as a query)                 | Examples put `--` before values; the loader warns if a value starts with `-` and there is no `--`                                                                                            | M2                                                                                       |
 | Leaving the working directory                            | `realpathSync.native` and `path.relative` against `--root`; another drive and links that lead out are refused                                                                                | M2                                                                                       |
 | A program that hangs, floods or leaves children          | Own timer and byte counter, then `killTree()`                                                                                                                                                | M2: the grandchild is gone                                                               |
@@ -447,8 +482,9 @@ and every web page open in the user's browser.
 
 Not covered, and to be said in the README: the confinement limits where a program starts, not what it can open. Redaction
 does not find a secret that was encoded, split or shorter than 8 characters, and a `Bearer` or `sk-` token without a digit only if
-it is the value of a variable. A program that leaves a detached child behind and
-exits itself is finished on time, but that child stays alive. What a program or an MCP server spends by itself is not seen by
+it is the value of a variable. A program or an MCP server that leaves a detached child behind and
+exits itself is finished on time, but that child stays alive. After a timeout, everything below the program is killed, except for what was
+started by a process in between that has already ended. What a program or an MCP server spends by itself is not seen by
 `--max-cost`. A nonce makes injection harder but does not
 make a judge immune.
 
