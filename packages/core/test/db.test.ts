@@ -15,8 +15,11 @@ import {
   defaultDatabasePath,
   finishRun,
   lastCompletedRun,
+  listRuns,
   loadPricing,
   openDatabase,
+  readAttempts,
+  readRun,
   saveAttempt,
 } from "../src/index.ts";
 import type { NewAttempt, NewRun } from "../src/index.ts";
@@ -345,6 +348,136 @@ test("a run, its attempts, grades and judge calls are stored as they are", (t) =
     reasoning_tokens: 1,
     spent_nusd: 4,
   });
+});
+
+test("a run is read as it was at one moment, also if it is finished by another process during the reads", (t) => {
+  // The other process stores the last attempt and finishes the run just before the read with this number.
+  const readWhile = (before: number) => {
+    const file = join(tempFolder(t), "read.db");
+    const db = openForTest(t, file);
+    const other = { db: openForTest(t, file), redact: String };
+    const runId = createRun(other, newRun({ k: 1 }));
+    const { prepare } = DatabaseSync.prototype;
+    let count = 0;
+    const mocked = t.mock.method(DatabaseSync.prototype, "prepare", function ask(this: DatabaseSync, sql: string) {
+      if (this === db) count += 1;
+      if (this === db && count === before) {
+        saveAttempt(other, newAttempt(runId, { judgeCalls: [judgeCall] }));
+        finishRun(other, runId, null, at);
+      }
+      return prepare.call(this, sql);
+    });
+    const run = readRun(db, runId);
+    mocked.mock.restore();
+    assert.equal(count, 5, "all reads were seen");
+    assert.equal(db.isTransaction, false);
+    const attempts = run?.cases[0]?.attempts ?? [];
+    return [run?.status, run?.finishedAt, attempts.length, attempts[0]?.grades.length, attempts[0]?.judgeCalls.length];
+  };
+  const running = ["running", null, 0, undefined, undefined];
+  // SQLite takes the snapshot with the first read, so before it the new state is right.
+  assert.deepEqual(readWhile(1), ["completed", at.toISOString(), 1, 1, 1]);
+  for (const before of [2, 3, 4, 5]) assert.deepEqual(readWhile(before), running, `before read ${before}`);
+});
+
+test("reading ends its transaction also if it fails, and works on a connection that cannot write", (t) => {
+  const file = join(tempFolder(t), "read.db");
+  const store = { db: openForTest(t, file), redact: String };
+  const runId = createRun(store, newRun());
+  using reader = new DatabaseSync(file, { readOnly: true });
+  assert.equal(readRun(reader, runId)?.id, runId);
+  assert.equal(readRun(reader, 99), null);
+  assert.equal(reader.isTransaction, false);
+  store.db.exec("UPDATE runs SET graders_json = 'broken'");
+  assert.throws(() => readRun(reader, runId), SyntaxError);
+  assert.equal(reader.isTransaction, false);
+});
+
+test("the list has all runs, the newest first, with the same values as each run", (t) => {
+  const store = { db: openForTest(t), redact: String };
+  assert.deepEqual(listRuns(store.db), []);
+  const first = createRun(store, newRun({ label: "first" }));
+  finishRun(store, first, "budget", at);
+  const second = createRun(store, newRun({ baselineRunId: first }));
+  const listed = listRuns(store.db);
+  assert.deepEqual(
+    listed.map(({ id, label, status, stopReason, finishedAt, baselineRunId }) => [
+      id,
+      label,
+      status,
+      stopReason,
+      finishedAt,
+      baselineRunId,
+    ]),
+    [
+      [second, null, "running", null, null, first],
+      [first, "first", "incomplete", "budget", at.toISOString(), null],
+    ],
+  );
+  for (const info of listed)
+    assert.deepEqual(readRun(store.db, info.id), { ...info, cases: readCases(store.db, info.id) });
+});
+
+const readCases = (db: DatabaseSync, id: number) => readRun(db, id)?.cases;
+
+test("the attempts of one case have everything that was stored, and nothing of other cases and runs", (t) => {
+  const store = { db: openForTest(t), redact: String };
+  const cases = ["c1", "c2"].map((id) => ({ id, tags: [], input: { q: id }, expected: { text: "a" } }));
+  const runId = createRun(store, newRun({ cases }));
+  const other = createRun(store, newRun({ cases }));
+  const failed = { ...judgeCall, status: "error", error: { code: "timeout", message: "late" }, verdict: null } as const;
+  const output = { text: "a", latencyMs: 2, finishReason: "stop", responseModel: "m", systemFingerprint: "f" };
+  const judgeCalls = [judgeCall, { ...failed, callOrder: "BA", responseText: null } as const];
+  // Not in their order.
+  saveAttempt(
+    store,
+    newAttempt(runId, { attemptIndex: 1, request: { n: 1 }, output, outputFiles: ["x.ts"], judgeCalls }),
+  );
+  saveAttempt(store, newAttempt(runId, { attemptIndex: 0, request: { n: 0 } }));
+  saveAttempt(store, newAttempt(runId, { caseId: "c2" }));
+  saveAttempt(store, newAttempt(other));
+
+  const attempts = readAttempts(store.db, runId, "c1");
+  assert.deepEqual(
+    attempts.map(({ attemptIndex, request, outputFiles, grades }) => [
+      attemptIndex,
+      request,
+      outputFiles,
+      grades.length,
+    ]),
+    [
+      [0, { n: 0 }, null, 1],
+      [1, { n: 1 }, ["x.ts"], 1],
+    ],
+  );
+  const [first, second] = attempts;
+  assert.deepEqual([first?.finishReason, first?.responseModel, first?.systemFingerprint], [null, null, null]);
+  assert.deepEqual([second?.finishReason, second?.responseModel, second?.systemFingerprint], ["stop", "m", "f"]);
+  assert.equal(second?.startedAt, at.toISOString());
+  assert.deepEqual(second?.judgeCalls, judgeCalls);
+  assert.deepEqual(readAttempts(store.db, runId, "c3"), []);
+});
+
+test("a whole run and one of its cases give the same values, although they read other columns", (t) => {
+  const store = { db: openForTest(t), redact: String };
+  const runId = createRun(store, newRun());
+  // Every column has a value, and no two numbers are equal.
+  const usage = { promptTokens: 71, promptCacheHitTokens: 52, completionTokens: 33, reasoningTokens: 24 };
+  const error = { code: "timeout", message: "after 1 ms" } as const;
+  const output = { text: "a", latencyMs: 1.5, usage };
+  const judgeCalls = [{ ...judgeCall, responseCacheHit: true }];
+  const fields = { status: "error", error, output, isPeak: true, responseCacheHit: true, judgeCalls } as const;
+  saveAttempt(store, newAttempt(runId, { ...fields, judgeCalls }));
+  const [whole] = readRun(store.db, runId)?.cases[0]?.attempts ?? [];
+  const [detailed] = readAttempts(store.db, runId, "c1");
+  assert.ok(whole && detailed);
+  assert.deepEqual([whole.usage, whole.latencyMs, whole.error, whole.outputText], [usage, 1.5, error, "a"]);
+  const [wholeCall] = whole.judgeCalls;
+  const [detailedCall] = detailed.judgeCalls;
+  assert.ok(wholeCall && detailedCall);
+  assert.deepEqual({ ...detailedCall, ...wholeCall }, detailedCall);
+  assert.deepEqual({ ...detailed, ...whole, judgeCalls: detailed.judgeCalls }, detailed);
+  assert.ok(!("request" in whole) && !("request" in wholeCall));
 });
 
 test("an attempt is stored completely or not at all", (t) => {

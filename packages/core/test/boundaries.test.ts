@@ -88,10 +88,33 @@ test("cli needs only our own packages", () => {
   );
 });
 
+test("server needs only core and hono, and imports nothing else", () => {
+  const manifest = join(ROOT, "packages", "server", "package.json");
+  const allowed = ["@hono/node-server", "@llm-eval/core", "hono"];
+  assert.deepEqual([...new Set(dependenciesOf(manifest))], allowed);
+  // A release candidate is no version to depend on.
+  const { dependencies } = JSON.parse(readFileSync(manifest, "utf8")) as { dependencies: Record<string, string> };
+  for (const name of ["@hono/node-server", "hono"]) assert.match(dependencies[name] ?? "", /^\^\d+\.\d+\.\d+$/, name);
+
+  const src = join(ROOT, "packages", "server", "src");
+  const names = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".ts"));
+  const imports = names.flatMap((name) => importsOf(readFileSync(join(src, name), "utf8")));
+  assert.ok(imports.includes("hono"), "the search finds imports");
+  const isAllowed = (specifier: string) =>
+    /^\.\/[^/]+\.ts$/.test(specifier) ||
+    specifier.startsWith("node:") ||
+    allowed.some((name) => specifier === name || (name !== "@llm-eval/core" && specifier.startsWith(`${name}/`)));
+  assert.deepEqual(
+    imports.filter((specifier) => !isAllowed(specifier)),
+    [],
+  );
+});
+
 test("the forbidden packages are in no package.json", () => {
   const packages = readdirSync(join(ROOT, "packages")).map((name) => join(ROOT, "packages", name, "package.json"));
   const manifests = [join(ROOT, "package.json"), ...packages.filter((file) => existsSync(file))];
-  for (const name of ["core", "cli"]) assert.ok(manifests.includes(join(ROOT, "packages", name, "package.json")), name);
+  for (const name of ["core", "cli", "server"])
+    assert.ok(manifests.includes(join(ROOT, "packages", name, "package.json")), name);
   for (const manifest of manifests) {
     const found = dependenciesOf(manifest).filter((name) => FORBIDDEN.includes(name));
     assert.deepEqual(found, [], relative(ROOT, manifest));

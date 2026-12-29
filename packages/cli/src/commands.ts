@@ -6,12 +6,13 @@ import {
   apiKeyNames,
   caseHash,
   compareReport,
-  compareRuns,
+  compareSides,
   ConfigError,
   defaultDatabasePath,
   estimateReport,
   estimateSuite,
   lastCompletedRun,
+  listRuns,
   loadSuite,
   openDatabase,
   readRun,
@@ -23,10 +24,12 @@ import {
   toMarkdown,
   toTerminal,
 } from "@llm-eval/core";
-import type { Comparison, EstimatedRun, LoadedSuite, Report, Store, StoredRun } from "@llm-eval/core";
+import type { Comparison, EstimatedRun, LoadedSuite, Report, RunInfo, Store, StoredRun } from "@llm-eval/core";
+import type { RunningServer, ServerOptions } from "@llm-eval/server";
 
-import { parseCompare, parseEstimate, parseExport, parseRun } from "./args.ts";
+import { parseCompare, parseEstimate, parseExport, parseRun, parseServe } from "./args.ts";
 import type { Format, Place, PlanArgs } from "./args.ts";
+import { explain } from "./output.ts";
 import type { Output } from "./output.ts";
 
 /** Every command returns its exit code. */
@@ -37,9 +40,7 @@ export const COMMANDS: Record<string, Command> = {
   run,
   compare,
   export: exportRun,
-  serve() {
-    throw new ConfigError("serve is not implemented until M4. Use export to look at a run");
-  },
+  serve,
 };
 
 function estimate(args: string[], output: Output): number {
@@ -132,20 +133,55 @@ function exportRun(args: string[], output: Output): number {
   });
 }
 
+async function serve(args: string[], output: Output): Promise<number> {
+  const { port, ...place } = parseServe(args);
+  const db = openDatabase(existingFile(place));
+  try {
+    // For what is said on `stderr`. The answers of the server are redacted with the names of their own runs.
+    output.useKeys(listRuns(db).flatMap(keysOf));
+    const server = await listen({ db, env: process.env, port, onError: (error) => void explain(error, output) });
+    output.tell(`llm-eval is at ${server.url} and only reads. Press Ctrl+C to stop`);
+    await untilStopped();
+    await server.close();
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+async function listen(options: ServerOptions): Promise<RunningServer> {
+  // Only here, so that the other commands do not wait for the packages of the server.
+  const { startServer } = await import("@llm-eval/server");
+  try {
+    return await startServer(options);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "EADDRINUSE" && code !== "EACCES") throw error;
+    const reason = code === "EACCES" ? "this system does not allow it" : "another program uses it";
+    throw new ConfigError(`Cannot listen on port ${options.port}: ${reason}. Choose one with --port`, {
+      cause: error,
+    });
+  }
+}
+
+/** A second Ctrl+C, while the server closes, ends the process at once. */
+async function untilStopped(): Promise<void> {
+  const signals = ["SIGINT", "SIGTERM"] as const;
+  const { promise, resolve: stop } = Promise.withResolvers<void>();
+  for (const signal of signals) process.on(signal, stop);
+  await promise;
+  for (const signal of signals) process.off(signal, stop);
+}
+
 /** 1 only if it was asked for, and 3 always: a comparison without a verdict must not look like a good one. */
 function exitCodeOf({ gate }: Comparison, failOnRegression: boolean): number {
   return gate.exitCode === 1 && !failOnRegression ? 0 : gate.exitCode;
 }
 
 function comparisonOf(a: StoredRun, b: StoredRun): { comparison: Comparison; report: Report; json: unknown } {
-  const comparison = compareRuns(a, b);
-  // As in the report: both at the smaller k, and without the answers.
-  const k = Math.min(a.k, b.k);
-  const sideOf = (stored: StoredRun) => {
-    const { cases: _cases, ...rest } = stored;
-    return { run: rest, summary: summarizeRun(stored, k) };
-  };
-  return { comparison, report: compareReport(a, b, comparison), json: { a: sideOf(a), b: sideOf(b), comparison } };
+  const json = compareSides(a, b);
+  const { comparison } = json;
+  return { comparison, report: compareReport(a, b, comparison), json };
 }
 
 function render(format: Format, report: Report, json: unknown, { redact }: Output): string {
@@ -265,6 +301,6 @@ function storedRun(db: DatabaseSync, id: number): StoredRun {
   return stored;
 }
 
-function keysOf({ target, graders }: StoredRun): string[] {
+function keysOf({ target, graders }: RunInfo): string[] {
   return apiKeyNames({ targets: [target], graders });
 }

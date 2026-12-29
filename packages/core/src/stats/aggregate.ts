@@ -1,5 +1,5 @@
 import type { Grader, Usage } from "../contracts.ts";
-import type { StoredAttempt, StoredCase, StoredRun } from "../db/runs.ts";
+import type { RunInfo, StoredAttempt, StoredCase, StoredRun } from "../db/runs.ts";
 import { pairResult } from "../graders/judge.ts";
 
 /** The formulas are in docs/METHODOLOGY.md. What cannot be computed is `null`, never a guess. */
@@ -45,6 +45,17 @@ export interface RunSummary {
   responseCacheHitRate: number | null;
   peakShare: number | null;
   judgeConsistency: number | null;
+}
+
+/** A run without the answers, for everything that shows its numbers. */
+export interface RunOverview {
+  run: RunInfo;
+  summary: RunSummary;
+}
+
+export function overviewOf(stored: StoredRun, k = stored.k): RunOverview {
+  const { cases: _cases, ...run } = stored;
+  return { run, summary: summarizeRun(stored, k) };
 }
 
 export function summarizeRun(run: StoredRun, k = run.k): RunSummary {

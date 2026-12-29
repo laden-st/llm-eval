@@ -63,6 +63,7 @@ const runOf = (cases: StoredCase[], fields: Partial<StoredRun> = {}): StoredRun 
   k: cases[0]?.attempts.length ?? 1,
   baselineRunId: null,
   startedAt: "2026-12-28T12:00:00.000Z",
+  finishedAt: "2026-12-28T12:01:00.000Z",
   status: "completed",
   stopReason: null,
   cases,

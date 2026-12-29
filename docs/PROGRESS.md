@@ -6,13 +6,83 @@
 | M1           | Workspace, contracts, database, pricing, budget, response cache, redaction | done                                | `xhigh` |
 | M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | done (`5340686`)                    | `xhigh` |
 | M3a          | Judge, statistics, compare, runner in `packages/core`                      | done (`10b3b16`)                    | `xhigh` |
-| M3b          | Reporters and `packages/cli`, end to end                                   | **ready for review, not committed** | `high`  |
-| M4           | HTTP API, SSE, UI with 3 screens                                           |                                     | `high`  |
+| M3b          | Reporters and `packages/cli`, end to end                                   | done (`4876e08`)                    | `high`  |
+| M4a          | `packages/server`: HTTP API, SSE, static files; `serve`                    | **ready for review, not committed** | `high`  |
+| M4b          | `packages/web`: UI with 3 screens                                          |                                     | `high`  |
 | M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       |                                     | `high`  |
 
 The definition of done of each milestone is in [ARCHITECTURE.md](ARCHITECTURE.md#milestones).
 
-## M3b (2026-12-29): ready for review, not committed
+## M4a (2026-12-29): ready for review, not committed
+
+New: `packages/server` (`src`: `index.ts`, `app.ts`, `changes.ts`, `web-file.ts`; `test`: `guard`, `api`, `events` and `web-file.test.ts`,
+`helpers.ts`), and `packages/cli/test/serve.test.ts`. New dependencies: `hono` 5.0.6 and `@hono/node-server` 2.2.0. Changed:
+
+- `core/src/db/runs.ts`: `readRun()` reads in one transaction, leaves out the requests, and also gives `finishedAt`, which is
+  therefore in the JSON export too. New are `listRuns()` and `readAttempts()`. `db/open.ts` has `withSnapshot()` for them.
+- `core/src/stats`: `overviewOf()` and `compareSides()`, which were a part of `commands.ts`, because the server needs the same.
+- `cli`: `serve` with `--port`, `--root` and `--db`.
+- `boundaries.test.ts`: checks the dependencies and the imports of `server`. `cli/test/mock.ts`: ends the programs that a failed test has left,
+  because otherwise the tests would hang on Windows instead of failing.
+
+### Commands and results
+
+`pnpm typecheck && pnpm lint && pnpm test && pnpm build`, on 2026-12-29, after the last change of the code: exit code 0. 314 tests (263 in `core`, 29 in
+`server`, 22 in `cli`), all passed, none skipped, in 62 s. After it, only this file was changed.
+
+- Mutations: 59 lines were broken one at a time in copies, and the test file of that part had to fail. 55 did at once. The other four, the memory
+  for finished runs and three columns of `readRun()`, got a test each or a better one, and are caught now. The unchanged copies passed.
+- Ctrl+C: a real one was sent to `serve` in a hidden console window with `GenerateConsoleCtrlEvent`: exit code 0, and the `-wal` file was gone.
+- A test of `serve` that was broken on purpose fails after 7 s and does not hang.
+- How `PRAGMA data_version` behaves was checked with a small program outside this folder. The results are in D11.
+
+### Review
+
+Two rounds, each by a fresh agent. The fixes of the second round were checked only by the author, with the mutations above.
+
+| Round | Found                        | Fixed | Left                                                                          |
+| ----- | ---------------------------- | ----- | ----------------------------------------------------------------------------- |
+| 1     | 1 blocker, 2 should, 7 minor | 8     | 2 on purpose: broken JSON in one run, 200 for a missing file under `/assets/` |
+| 2     | 2 should, 6 minor            | 8     | none                                                                          |
+
+The blocker was an error of `pnpm lint` in a test. The worst besides it: another site could keep the server busy with pictures, which have no
+`Origin`; `readRun()` read all requests for nothing, so with long contexts the list would have blocked the server for many seconds; the test that
+nothing is told without a change could not fail; and a failed test of `serve` made the test run hang.
+
+### Known weak spots
+
+- The first `/api/runs` of a big database blocks the server: 1.0 s for 200 runs of 300 attempts with answers of 2 KB, and
+  longer with longer ones. After it, only runs that are not finished are read.
+- A comparison and a case read whole runs, although a case needs only its own attempts.
+- A run whose process was killed stays `running` and is read again for every list.
+- A case with the name `.` or `..` has no address in the API. Two cases whose ids become the same by redaction after the run share one: the
+  first is shown.
+- The redaction of the API also covers words and numbers of our own, as in the JSON export: `MY_TOKEN=completed` hides the status of a run, and a
+  cost that is equal to a secret of digits becomes a text, although `AppType` says that it is a number.
+- One run with broken JSON, as after an edit by hand, makes the whole list a 500. The message does not say which run it is, and `serve` does
+  not start with it.
+- On `stderr`, `serve` knows the names in `apiKeyEnv` of the runs that were there when it started.
+- A browser allows six connections to one address, and each open tab holds one of them for its events.
+- An error while the server looks for changes is on `stderr` once, and is not told to the browser.
+
+### Not checked
+
+- A browser: `EventSource`, the CSP with a real page, uPlot and SolidJS under it. That is M4b.
+- The Vite development server as a proxy. It has to send a `Host` with the port of `serve`.
+- Linux and macOS, also the real `SIGINT` there, and `SIGTERM` on every system. On Windows the tests raise the event inside the process, as for
+  `run`.
+- A client that reads its events slower than they come.
+
+### For M4b
+
+- `hc<AppType>()` puts parameters into the path as they are: `caseId` needs `encodeURIComponent()`.
+- After each `open` of the `EventSource`, load again: changes from the time without a connection are not told.
+- `content.ts` has texts for people. The UI should take the numbers from the API.
+- A missing file under `/assets/` is the page of the UI with 200, like every other path. After a new build, an open tab gets an error about a
+  MIME type for an old name. A 404 for that folder would be clearer.
+- No inline script or style passes the CSP. Setting `element.style` from a script does.
+
+## M3b (2026-12-29): done (`4876e08`)
 
 New: `packages/cli` (`src`: `index.ts`, `args.ts`, `commands.ts`, `output.ts`; `test`: `args`, `e2e`, `limits` and `errors.test.ts`, `mock.ts`,
 `preload.ts`), and in `packages/core` `src/report/` (`content.ts`, `terminal.ts`, `markdown.ts`, `json.ts`) with `test/report.test.ts`. No new
@@ -62,12 +132,6 @@ no case could be compared with the baseline. The second round found that no test
 - How GitHub shows the Markdown: the tests read the tables with a small parser of our own.
 - The `bin` of the package, that is, `llm-eval` as a command. The tests start `node packages/cli/src/index.ts`.
 - A run with thousands of cases.
-
-### For M4
-
-- `serve` in `packages/cli/src/commands.ts` is an error. It has to take `--port`, `--root` and `--db`.
-- `readRun()` does not give requests, texts of the judge or `finishedAt`, which the Case Inspector needs. There is no list of runs yet.
-- `content.ts` has texts for people. The UI should take the numbers from `summarizeRun()` and `compareRuns()`.
 
 ## M3a (2026-12-28, fixes 2026-12-29): done (`10b3b16`)
 

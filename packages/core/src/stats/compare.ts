@@ -1,7 +1,7 @@
 import type { Grader } from "../contracts.ts";
 import type { StoredCase, StoredRun } from "../db/runs.ts";
-import { gradedAttempts, meanOf, meanScore, percentile, sumOf, summarizeCase } from "./aggregate.ts";
-import type { Verdict } from "./aggregate.ts";
+import { gradedAttempts, meanOf, meanScore, overviewOf, percentile, sumOf, summarizeCase } from "./aggregate.ts";
+import type { RunOverview, Verdict } from "./aggregate.ts";
 import { seededRandom } from "./random.ts";
 
 /** The formulas and how far to trust them are in docs/METHODOLOGY.md. */
@@ -71,6 +71,18 @@ export interface Comparison {
   /** What the judge says about B against A, if A was the baseline of B. It has no influence on the gate. */
   againstBaseline: (SignTest & { graderIndex: number; ties: number })[];
   gate: Gate;
+}
+
+export interface ComparedSides {
+  a: RunOverview;
+  b: RunOverview;
+  comparison: Comparison;
+}
+
+/** The comparison with the numbers of both runs, which are at the smaller `k`. */
+export function compareSides(a: StoredRun, b: StoredRun): ComparedSides {
+  const k = Math.min(a.k, b.k);
+  return { a: overviewOf(a, k), b: overviewOf(b, k), comparison: compareRuns(a, b) };
 }
 
 export function compareRuns(a: StoredRun, b: StoredRun): Comparison {

@@ -48,6 +48,16 @@ export function withTransaction<T>(db: DatabaseSync, work: () => T): T {
   }
 }
 
+/** All reads of `read` see the same state, whatever another process writes meanwhile. It must not be async either. */
+export function withSnapshot<T>(db: DatabaseSync, read: () => T): T {
+  db.exec("BEGIN");
+  try {
+    return read();
+  } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
+  }
+}
+
 function createFolder(folder: string): void {
   mkdirSync(folder, { recursive: true });
   // Only in our own folder: with --db the file can be in a folder of the user, and `*` would hide everything there from git.

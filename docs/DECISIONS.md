@@ -52,7 +52,7 @@ Differences from the initial plan:
   `types: ["node"]`. `module: "nodenext"` for Node packages, `moduleResolution: "bundler"` for the web. The web also needs
   `types: ["node"]`, because `AppType` pulls in the source of the server (checked: without it, typecheck fails).
 
-- **`pnpm build`** is `pnpm -r --if-present run build`. Until the web package of M4, no package has such a script, so it does nothing
+- **`pnpm build`** is `pnpm -r --if-present run build`. Until the web package of M4b, no package has such a script, so it does nothing
   and ends with 0. There is no pretended build.
 
 ## D2. `node:sqlite` with the name `DatabaseSync`
@@ -218,7 +218,18 @@ Differences from the initial plan:
 - **Decision:** Only `GET`, on `127.0.0.1`, with checks of `Host` and `Origin`. Runs start in the CLI. Live updates come from
   polling `PRAGMA data_version`.
 - **Why:** A suite starts programs. An HTTP route that runs one would let any hole in the browser checks start them.
-- **Rejected:** A "Run" button. WebSocket: SSE is enough for one direction.
+- **The connection** is opened with `openDatabase()`, like that of every command, and then gets `PRAGMA query_only = ON`. One with `readOnly: true`
+  sees changes just as well (checked), but cannot bring an old file up to date, and leaves `-wal` and `-shm` behind when it is closed (checked).
+- **`PRAGMA data_version`** (checked with `node:sqlite` in WAL mode, on both kinds of connection): it changes after a write of another connection, in
+  this process or in another one, also for a kept statement. It does not change after a write that changes nothing or inside an open read
+  transaction, but it does after a checkpoint with `TRUNCATE` alone, not after the automatic ones. So a `change` means "look again" and not "there is something new".
+- **Finished runs are kept in memory** as the list shows them, because they never change. 200 runs of 300 attempts, with answers and requests of 2 KB each, took
+  1.0 s to read and sum up, which blocks the server, and the UI asks for the list after every change of a running run.
+- **`readRun()` leaves out the requests**, which only the page of a case needs. With requests of 60 KB, reading 20 runs of 300 attempts took 0.4 s
+  without them; the review measured 2.1 s with them.
+- **The headers** are set in Node and not in Hono: `@hono/node-server` answers some broken requests without asking the app.
+- **Rejected:** A "Run" button. WebSocket: SSE is enough for one direction. `serveStatic()` of `@hono/node-server`: it follows links that lead out of
+  the folder (read in 2.2.0).
 - **Trade-off:** The UI shows, the terminal does.
 
 ## D12. Statistics

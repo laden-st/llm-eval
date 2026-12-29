@@ -3,6 +3,8 @@ import type { ParseArgsOptionsConfig } from "node:util";
 
 import { ConfigError } from "@llm-eval/core";
 
+const DEFAULT_PORT = 4173;
+
 export const USAGE = `Usage: llm-eval <command>
 
   estimate <suite>   The most that a run can cost. Nothing is asked.
@@ -14,7 +16,8 @@ export const USAGE = `Usage: llm-eval <command>
       --format terminal|markdown|json  --fail-on-regression
   export <run>       A stored run as a document.
       --format terminal|markdown|json  --against <id>
-  serve              Not implemented until M4.
+  serve              Shows the stored runs in a browser, on this machine only. Ctrl+C stops it.
+      --port <n> (default: ${DEFAULT_PORT}, 0 takes any free one)
 
 All of them take --root <dir> (default: this directory) and --db <file> (default: <root>/.llm-eval/llm-eval.db).
 
@@ -57,6 +60,10 @@ export interface ExportArgs extends Place {
   run: number;
   format: Format;
   against: number | null;
+}
+
+export interface ServeArgs extends Place {
+  port: number;
 }
 
 const text = { type: "string" } as const;
@@ -117,11 +124,16 @@ export function parseExport(args: string[]): ExportArgs {
   };
 }
 
+export function parseServe(args: string[]): ServeArgs {
+  const { values } = parse(args, { ...PLACE, port: text }, []);
+  return { ...placeOf(values), port: optional(values.port, parsePort) ?? DEFAULT_PORT };
+}
+
 /** Knows every flag of a command, and wants exactly the arguments in `names`. */
 function parse<T extends ParseArgsOptionsConfig>(args: string[], options: T, names: string[]) {
   const parsed = parseStrictly(args, options);
   if (parsed.positionals.length !== names.length) {
-    const wanted = names.map((name) => `<${name}>`).join(" ");
+    const wanted = names.map((name) => `<${name}>`).join(" ") || "only flags";
     throw new ConfigError(`Expected ${wanted}, got ${parsed.positionals.length} arguments. See llm-eval --help`);
   }
   return parsed;
@@ -167,6 +179,11 @@ function parseWhole(name: string, value: string): number {
   const number = /^\d+$/.test(value) ? Number(value) : 0;
   if (Number.isSafeInteger(number) && number >= 1) return number;
   throw new ConfigError(`${name} must be a whole number from 1, not "${value}"`);
+}
+
+function parsePort(value: string): number {
+  if (/^\d{1,5}$/.test(value) && Number(value) <= 65_535) return Number(value);
+  throw new ConfigError(`--port must be a whole number from 0 to 65535, not "${value}"`);
 }
 
 function parseFormat(value = "terminal"): Format {

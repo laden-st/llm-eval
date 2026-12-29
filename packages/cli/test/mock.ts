@@ -121,10 +121,24 @@ export const judgeIn = (baseUrl: string) => ({
   judge: { baseUrl, apiKeyEnv: "DEEPSEEK_API_KEY", model: "deepseek-v4-pro", maxTokens: 50, timeoutMs: 10_000 },
 });
 
+/** The programs that were started in each folder. */
+const started = new Map<string, ChildProcess[]>();
+
+/** A folder that is removed after the test. Programs that a failed test has left there are ended before: they would block it. */
 export function tempFolder(t: TestContext): string {
   const folder = mkdtempSync(join(tmpdir(), "llm-eval-cli-"));
-  t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  t.after(async () => {
+    await Promise.all((started.get(folder) ?? []).map(end));
+    rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
   return folder;
+}
+
+async function end(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, "exit");
+  child.kill();
+  await exited;
 }
 
 export interface Ended {
@@ -145,6 +159,7 @@ export function start(folder: string, args: string[], { now = OFF_PEAK, env = {}
     env: { ...process.env, DEEPSEEK_API_KEY: KEY, TEST_CLOCK_SHIFT_MS: String(Date.parse(now) - LOADED_AT), ...env },
     stdio: ["ignore", "pipe", "pipe", "ipc"],
   });
+  started.set(folder, [...(started.get(folder) ?? []), child]);
   assert.ok(child.stdout && child.stderr);
   const ended = Promise.all([once(child, "exit"), text(child.stdout), text(child.stderr)]).then(
     ([[code], stdout, stderr]): Ended => ({ code: code as number | null, stdout, stderr }),

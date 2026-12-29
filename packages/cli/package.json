@@ -11,7 +11,8 @@
     "test": "node --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@llm-eval/core": "workspace:*"
+    "@llm-eval/core": "workspace:*",
+    "@llm-eval/server": "workspace:*"
   },
   "engines": {
     "node": ">=26.11.0"

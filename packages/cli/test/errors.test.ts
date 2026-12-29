@@ -31,7 +31,11 @@ test("mistakes give 2 and a message without a stack, and nothing is made or aske
     [["run", "forged.yaml"], /no-text\n {2}Error: forged/],
     [["compare", "1", "2"], /There is no database .*llm-eval\.db/],
     [["export", "1", "--db", "typo.db"], /There is no database .*typo\.db/],
-    [["serve", "--port", "3000"], /serve is not implemented until M4/],
+    [["serve"], /There is no database .*llm-eval\.db/],
+    [["serve", "--db", "typo.db", "--port", "0"], /There is no database .*typo\.db/],
+    [["serve", "--root", "no-folder"], /--root is no folder: no-folder/],
+    [["serve", "--port", "65536"], /--port must be a whole number from 0 to 65535, not "65536"/],
+    [["serve", "1"], /Expected only flags, got 1 arguments/],
   ];
   const all = await Promise.all(mistakes.map(([args]) => llmEval(folder, args)));
   for (const [index, { code, stdout, stderr }] of all.entries()) {
@@ -42,7 +46,7 @@ test("mistakes give 2 and a message without a stack, and nothing is made or aske
     assert.doesNotMatch(stderr, /\n\s+at |node:internal/);
   }
   assert.equal(api.asked.length, 0);
-  assert.ok(!existsSync(join(folder, ".llm-eval")) && !existsSync(join(folder, "no-folder")));
+  for (const name of [".llm-eval", "no-folder", "typo.db"]) assert.ok(!existsSync(join(folder, name)), name);
 
   const unset = await llmEval(folder, ["run", "v1.yaml"], { env: { DEEPSEEK_API_KEY: "" } });
   assert.equal(unset.code, 2);

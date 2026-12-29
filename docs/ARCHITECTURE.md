@@ -1,6 +1,6 @@
 # Architecture
 
-Status: M1 to M3 are built (`packages/core` and `packages/cli`). The rest is the design from Checkpoint 0
+Status: M1 to M3 and M4a are built (`packages/core`, `packages/cli` and `packages/server`). The rest is the design from Checkpoint 0
 (2026-12-27). When code and this document disagree, the code is right and this document gets fixed in the same commit.
 
 Why things are the way they are is in [DECISIONS.md](DECISIONS.md). Formulas are in [METHODOLOGY.md](METHODOLOGY.md).
@@ -35,8 +35,8 @@ suite.yaml + dataset.json
 | `packages/server` | Hono API on 127.0.0.1, SSE, static files of the UI                       | `core`              |
 | `packages/web`    | SolidJS UI                                                               | types from `server` |
 
-`packages/core` and `packages/cli` exist; the other two are created by M4, and until then `cli` depends only on `core`. `core` never imports
-`server`, `web` or `cli`: `packages/core/test/boundaries.test.ts` reads the imports and holds this.
+The first three exist; `packages/web` is created by M4b. `core` never imports `server`, `web` or `cli`, and `server` imports only `core` and
+Hono: `packages/core/test/boundaries.test.ts` reads the imports and holds this.
 
 Files of `packages/core/src`. One file, one job; functions and plain objects, no container and no
 base classes. `index.ts` exports what the other packages may use.
@@ -49,7 +49,7 @@ base classes. `index.ts` exports what the other packages may use.
 | `read-file.ts`                                               | Reads and validates JSON and YAML; a message names the place and does not quote the file | M1        |
 | `canonical.ts`                                               | Canonical JSON and sha256                                                                | M1        |
 | `redact.ts`                                                  | Replaces secrets with `[REDACTED]`, says which names of variables are secret-like        | M1        |
-| `db/open.ts`, `db/migrations.ts`                             | Opens the file, pragmas, `withTransaction()`, schema versions                            | M1        |
+| `db/open.ts`, `db/migrations.ts`                             | Opens the file, pragmas, `withTransaction()`, `withSnapshot()`, schema versions          | M1        |
 | `db/insert.ts`                                               | The only way to insert a row: redacts and encodes every column                           | M1        |
 | `db/runs.ts`, `db/response-cache.ts`                         | The queries                                                                              | M1        |
 | `pricing/snapshot.ts`, `pricing/peak.ts`                     | Price list, cost and upper bound of a call; peak or off-peak                             | M1        |
@@ -74,8 +74,17 @@ Files of `packages/cli/src`:
 | ------------- | ------------------------------------------------------------------------------------- |
 | `index.ts`    | The program `llm-eval`: finds the command, sets the exit code                         |
 | `args.ts`     | Arguments of every command with `parseArgs`, the usage text, USD to whole nUSD        |
-| `commands.ts` | `estimate`, `run`, `compare`, `export`; `serve` is an error until M4                  |
+| `commands.ts` | `estimate`, `run`, `compare`, `export`, `serve`                                       |
 | `output.ts`   | `print()` for reports, `tell()` for messages on `stderr`, errors and their exit codes |
+
+Files of `packages/server/src`:
+
+| Path          | Job                                                                                             |
+| ------------- | ----------------------------------------------------------------------------------------------- |
+| `index.ts`    | `startServer()`: the port on 127.0.0.1, the headers of every answer, the end of all connections |
+| `app.ts`      | `createApp()`: the checks of `Host`, `Origin` and method, the routes, redaction; type `AppType` |
+| `changes.ts`  | `watchChanges()`: looks at `PRAGMA data_version` while somebody listens                         |
+| `web-file.ts` | `webFile()`: a file of the built UI, or its page; nothing outside of its folder                 |
 
 Data files: `packages/core/data/pricing-deepseek.json` and `packages/core/data/cn-holidays.json`. Both can be replaced
 with `pricing:` and `holidays:` in a suite: paths of files in the same format.
@@ -407,7 +416,9 @@ An attempt with its grades and judge calls is written in one transaction, also w
 Every row is written by `insert()` in `db/insert.ts`, where every text passes `redact()` once more. Only columns with words, hashes
 and times of our own code are left out (status, error code, hash, time): a variable `TOKEN_STATE=ungraded` would otherwise
 change the status of an attempt. Attempts that never ran have no row; the run is
-then `incomplete`. `readRun()` gives a run back as the statistics and the reports need it, with the ids as they were stored.
+then `incomplete`. `readRun()` gives a run back as the statistics and the reports need it, with the ids as they were stored. It reads
+everything but the requests in one transaction, so a run that another process is writing is seen as it was at one moment. `listRuns()` gives all runs without
+their cases, and `readAttempts()` the attempts of one case with everything that was stored, also requests and judge calls.
 Summaries are computed from these rows when read, so there is no second copy that can be wrong.
 
 ## Budget
@@ -429,20 +440,33 @@ Summaries are computed from these rows when read, so there is no second copy tha
 
 `--max-cost` with a model that has no price is an error before the first call, for the target and for every judge.
 
-## HTTP API and UI (M4)
+## HTTP API and UI
 
-Only `GET`; the server cannot start a run. Runs are started by the CLI, also by one in another terminal.
+The API is built (M4a), the UI is the design for M4b. Only `GET`; the server cannot start a run. Runs are started by the CLI, also by one in
+another terminal.
 
-| Route                         | Answer                                             |
-| ----------------------------- | -------------------------------------------------- |
-| `/api/runs`                   | Runs with their summaries, for the list and trends |
-| `/api/runs/:id`               | One run and its cases                              |
-| `/api/runs/:id/cases/:caseId` | Attempts, grades and judge calls of a case         |
-| `/api/compare?a=&b=`          | Paired diff with p-values                          |
-| `/api/events`                 | SSE: `change` when the database changed            |
+| Route                         | Answer                                                                                              |
+| ----------------------------- | --------------------------------------------------------------------------------------------------- |
+| `/api/runs`                   | `[{ run, summary }]`, the newest first; the summary is without `cases`                              |
+| `/api/runs/:id`               | `{ run, summary }`; `summary.cases` has a line for each case                                        |
+| `/api/runs/:id/cases/:caseId` | `{ run, caseId, attempts }`: requests, answers, grades and judge calls; no attempts if it never ran |
+| `/api/compare?a=&b=`          | `{ a, b, comparison }` as from `compare --format json`: both sides at the smaller `k`, p-values     |
+| `/api/events`                 | SSE: `change` when the database changed                                                             |
 
-The server looks at `PRAGMA data_version` twice a second while a client is connected, which also sees a run in another
-process.
+- **Values** are those of `listRuns()`, `readRun()`, `summarizeRun()`, `compareRuns()` and `readAttempts()`: money of an attempt in nUSD, `null` for
+  what is not known. Every answer is redacted once more, with the `apiKeyEnv` of its runs and the secret-like variables of the server.
+- **Errors** are `{ error }`: 400 for what is no id, 404 for a run, case or route that is not there, 403 for a foreign `Host`, `Origin` or `Sec-Fetch-Site`, 405 for
+  another method, also `HEAD` and `OPTIONS`, 500 for what nobody expected (the terminal has the reason). A path that Node or its adapter for Hono
+  refuses by itself, such as `/%2e%2e/`, gets a 400 without a body.
+- **`caseId`** is one part of the path, with `encodeURIComponent()`, and in its redacted form as in the other answers. `hono/client` does not encode
+  it. A case with the name `.` or `..` cannot be asked for: browsers take it for a way through the folders, also if it is encoded.
+- **Events:** the server looks at `PRAGMA data_version` twice a second while a client is connected, with one timer for all. That also sees a run in
+  another process. A checkpoint of the WAL with `TRUNCATE` gives a `change` with nothing new. What happens while a client is not connected is not told
+  later, so it has to load again after each (re)connection.
+- **The UI** is served from `packages/web/dist`. A path that is no file gets `index.html`. Without a built UI, every such path is 503.
+- **Headers** of every answer that is not a refusal by Node itself: a CSP that allows only files of the server, without inline scripts and styles,
+  `nosniff`, `no-referrer`, no frames, `Cross-Origin-Resource-Policy: same-origin`. `/api/` is `no-store`. There are no CORS headers.
+- **`AppType`** of `@llm-eval/server` is the type of the routes for `hc<AppType>()`.
 
 | Screen            | Must show                                                                                               |
 | ----------------- | ------------------------------------------------------------------------------------------------------- |
@@ -453,7 +477,7 @@ process.
 ## CLI
 
 `estimate <suite>`, `run <suite>`, `compare <a> <b>`, `export <run>`, `serve`. Results go to `stdout`; progress, warnings and errors
-to `stderr`. From a clone: `node packages/cli/src/index.ts <command>`. `serve` ends with 2 and a message until M4 builds it.
+to `stderr`. From a clone: `node packages/cli/src/index.ts <command>`.
 
 | Flag of `run`          | Default          | Meaning                                                                  |
 | ---------------------- | ---------------- | ------------------------------------------------------------------------ |
@@ -469,12 +493,15 @@ to `stderr`. From a clone: `node packages/cli/src/index.ts <command>`. `serve` e
 
 All commands take `--root <dir>` (default: the current directory) and `--db <file>`. `estimate` takes `--target`, `--k`, `--baseline` and
 `--max-cost` of `run`. `compare` and `export` take `--format` (`terminal`, `markdown`, `json`), `export` also `--against <id>`: the run is
-then compared with that one, as B with A. `serve` will take `--port`. Only `run` makes a database; the others need an existing one, and
+then compared with that one, as B with A. `serve` takes `--port` (4173 by default, 0 for any free one). Only `run` makes a database; the others need an existing one, and
 `estimate` also works without. They open it for writing, like `run`: an old one is brought up to date, and
 `-wal` and `-shm` files can appear beside it.
 
 `run` shows its estimate, then the attempts in at most ten lines, both on `stderr`, then the report, and with `--baseline` also the comparison. If the
 baseline is incomplete, has other graders or none of the cases, a warning says so before the run is paid for. A closed `stderr` does not end a run.
+
+`serve` says its address on `stderr` and works until Ctrl+C or `SIGTERM`. That is its normal end, so it gives 0 and not 130: it closes the event
+streams, the server and the database. A port that cannot be used gives 2.
 
 | Exit code | Meaning                                                                   |
 | --------- | ------------------------------------------------------------------------- |
@@ -499,24 +526,27 @@ Trusted: the user, the suite file, the environment. A suite starts programs, so 
 `package.json`; do not run one from a stranger. Not trusted: datasets, model answers, output of programs and MCP servers,
 and every web page open in the user's browser.
 
-| Threat                                                   | Defence                                                                                                                                                                                      | Test                                                                                     |
-| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| Shell injection from a dataset (`; echo PWNED`)          | `execFile` with an array and `shell: false`; `.cmd` and `.bat` refused, also those that Windows would find for a name without an extension                                                   | M2: the text arrives as one argument                                                     |
-| Option injection (`--db=...` as a query)                 | Examples put `--` before values; the loader warns if a value starts with `-` and there is no `--`                                                                                            | M2                                                                                       |
-| Leaving the working directory                            | `realpathSync.native` and `path.relative` against `--root`; another drive and links that lead out are refused                                                                                | M2                                                                                       |
-| A program that hangs, floods or leaves children          | Own timer and byte counter, then `killTree()`                                                                                                                                                | M2: the grandchild is gone                                                               |
-| API keys reach a child process                           | Child env is an allowlist; secret-like names in `passEnv` are refused                                                                                                                        | M1: the names in `passEnv`; M2: the environment of the child                             |
-| API keys in SQLite, exports, errors or `stderr`          | `redact()` at the target boundary and again before each database write; also for dataset, label and judge requests. Values of every `apiKeyEnv` and of secret-like names, and known patterns | M1: all tables, database file and `-wal`; M2: `stderr` and error bodies; M3: all exports |
-| A regex or schema pattern from a dataset that never ends | Both graders run inside `vm` with a time limit of 250 ms; the grade is an error then                                                                                                         | M2: `^(a+)+$`                                                                            |
-| A key sent to another host                               | `https:` or loopback only, no user info in URLs, `redirect: "error"`                                                                                                                         | M1: the URL; M2: the redirect                                                            |
-| Prompt injection against the judge                       | Answers stand between tags with a nonce of 16 random bytes made after the answer; the verdict is parsed with zod                                                                             | M3                                                                                       |
-| Position bias of the judge                               | Both orders, contradiction is `inconsistent`                                                                                                                                                 | M3                                                                                       |
-| Runaway cost                                             | Reservation of the upper bound before each request                                                                                                                                           | M1, M3                                                                                   |
-| DNS rebinding and other sites calling the API            | Bound to `127.0.0.1`; `Host` must be loopback with the right port; a foreign `Origin` is refused; no CORS; `GET` only                                                                        | M4                                                                                       |
-| Script in a model answer shown in the UI                 | Text only, no `innerHTML`, strict CSP                                                                                                                                                        | M4                                                                                       |
-| Control characters or Markdown in a model answer         | Shown as `\u001b` in all output, also those that turn a line around; escaped Markdown cells                                                                                                  | M3                                                                                       |
+| Threat                                                   | Defence                                                                                                                                                                                              | Test                                                                                     |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Shell injection from a dataset (`; echo PWNED`)          | `execFile` with an array and `shell: false`; `.cmd` and `.bat` refused, also those that Windows would find for a name without an extension                                                           | M2: the text arrives as one argument                                                     |
+| Option injection (`--db=...` as a query)                 | Examples put `--` before values; the loader warns if a value starts with `-` and there is no `--`                                                                                                    | M2                                                                                       |
+| Leaving the working directory                            | `realpathSync.native` and `path.relative` against `--root`; another drive and links that lead out are refused                                                                                        | M2                                                                                       |
+| A program that hangs, floods or leaves children          | Own timer and byte counter, then `killTree()`                                                                                                                                                        | M2: the grandchild is gone                                                               |
+| API keys reach a child process                           | Child env is an allowlist; secret-like names in `passEnv` are refused                                                                                                                                | M1: the names in `passEnv`; M2: the environment of the child                             |
+| API keys in SQLite, exports, errors or `stderr`          | `redact()` at the target boundary and again before each database write; also for dataset, label and judge requests. Values of every `apiKeyEnv` and of secret-like names, and known patterns         | M1: all tables, database file and `-wal`; M2: `stderr` and error bodies; M3: all exports |
+| A regex or schema pattern from a dataset that never ends | Both graders run inside `vm` with a time limit of 250 ms; the grade is an error then                                                                                                                 | M2: `^(a+)+$`                                                                            |
+| A key sent to another host                               | `https:` or loopback only, no user info in URLs, `redirect: "error"`                                                                                                                                 | M1: the URL; M2: the redirect                                                            |
+| Prompt injection against the judge                       | Answers stand between tags with a nonce of 16 random bytes made after the answer; the verdict is parsed with zod                                                                                     | M3                                                                                       |
+| Position bias of the judge                               | Both orders, contradiction is `inconsistent`                                                                                                                                                         | M3                                                                                       |
+| Runaway cost                                             | Reservation of the upper bound before each request                                                                                                                                                   | M1, M3                                                                                   |
+| DNS rebinding and other sites calling the API            | Bound to `127.0.0.1`; `Host` must be loopback with the right port; a foreign `Origin` is refused, on `/api/` also a foreign `Sec-Fetch-Site`, because pictures have no `Origin`; no CORS; `GET` only | M4a                                                                                      |
+| A path that leaves the folder of the UI                  | `realpath` and `path.relative` against that folder, after decoding; links that lead out are refused                                                                                                  | M4a                                                                                      |
+| A hole in the server that writes                         | `PRAGMA query_only` on its connection (D11)                                                                                                                                                          | M4a                                                                                      |
+| Script in a model answer shown in the UI                 | Text only, no `innerHTML`, strict CSP                                                                                                                                                                | M4a: the CSP; M4b                                                                        |
+| Control characters or Markdown in a model answer         | Shown as `\u001b` in all output, also those that turn a line around; escaped Markdown cells                                                                                                          | M3                                                                                       |
 
-Not covered, and to be said in the README: the confinement limits where a program starts, not what it can open. Redaction
+Not covered, and to be said in the README: while `serve` runs, every user and program of this machine can read all runs, because there is no
+login. The confinement limits where a program starts, not what it can open. Redaction
 does not find a secret that was encoded, split or shorter than 8 characters, and a `Bearer` or `sk-` token without a digit only if
 it is the value of a variable. A program or an MCP server that leaves a detached child behind and
 exits itself is finished on time, but that child stays alive. After a timeout, everything below the program is killed, except for what was
@@ -578,6 +608,8 @@ mock suite of 20 cases, the exports and the terminal output belonged to M3b.
 - p-values match the worked examples in METHODOLOGY.md.
 
 ### M4: API and UI
+
+In two parts: M4a is `packages/server` and `serve`, M4b is `packages/web`. The first item belongs to M4a, the second to M4b.
 
 - Foreign `Host` and `Origin` get 403. SSE reports a run that another process is writing.
 - All 3 screens opened in the browser with data from the mock suite, and every item of the table under "HTTP API and UI" seen:

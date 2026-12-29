@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { parseCompare, parseEstimate, parseExport, parseRun, parseUsd } from "../src/args.ts";
+import { parseCompare, parseEstimate, parseExport, parseRun, parseServe, parseUsd } from "../src/args.ts";
 
 const refuses = (work: () => unknown, message: RegExp) => assert.throws(work, { name: "ConfigError", message });
 
@@ -90,6 +90,12 @@ test("wrong arguments are refused with their name", () => {
   refuses(() => parseCompare(["1", "two"]), /<b> must be a whole number/);
   refuses(() => parseCompare(["1", "2", "--format", "html"]), /--format must be one of terminal, markdown, json/);
   refuses(() => parseExport(["1", "--fail-on-regression"]), /--fail-on-regression/);
+  for (const port of ["", "-1", "65536", "80.5", "0x50", "1e3", " 80", "080000", "127.0.0.1:80", "http"])
+    refuses(() => parseServe([`--port=${port}`]), /--port must be a whole number from 0 to 65535/);
+  refuses(() => parseServe(["--host", "0.0.0.0"]), /--host/);
+  assert.deepEqual(parseServe([]), { root: undefined, db: undefined, port: 4173 });
+  assert.deepEqual(parseServe(["--port", "0", "--db", "x"]), { root: undefined, db: "x", port: 0 });
+  assert.equal(parseServe(["--port", "65535"]).port, 65_535);
   assert.deepEqual(parseExport(["4", "--against", "2", "--format", "json"]), {
     root: undefined,
     db: undefined,

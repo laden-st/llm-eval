@@ -7,7 +7,7 @@ import { redactDeep } from "../redact.ts";
 import { caseHash } from "../suite.ts";
 import { insert } from "./insert.ts";
 import type { Store } from "./insert.ts";
-import { withTransaction } from "./open.ts";
+import { withSnapshot, withTransaction } from "./open.ts";
 
 export interface NewRun {
   suiteName: string;
@@ -240,8 +240,8 @@ export interface StoredCase {
   attempts: StoredAttempt[];
 }
 
-/** What the statistics, a comparison, the judge and the reports need of a run. */
-export interface StoredRun {
+/** A run without its cases. */
+export interface RunInfo {
   id: number;
   suiteName: string;
   targetId: string;
@@ -253,54 +253,171 @@ export interface StoredRun {
   baselineRunId: number | null;
   /** An ISO string in UTC. */
   startedAt: string;
+  /** `null` while the run is `running`, also if its process was killed. */
+  finishedAt: string | null;
   status: "running" | "completed" | "incomplete";
   stopReason: StopReason | null;
+}
+
+/** What the statistics, a comparison, the judge and the reports need of a run. */
+export interface StoredRun extends RunInfo {
   /** In the order of the dataset. A case can have fewer than `k` attempts. */
   cases: StoredCase[];
 }
 
+export type DetailedJudgeCall = StoredJudgeCall &
+  Pick<NewJudgeCall, "error" | "request" | "responseText" | "responseModel" | "systemFingerprint">;
+
+/** An attempt with everything that was stored of it. */
+export interface DetailedAttempt extends StoredAttempt, Pick<NewAttempt, "request" | "outputFiles"> {
+  finishReason: string | null;
+  responseModel: string | null;
+  systemFingerprint: string | null;
+  /** An ISO string in UTC. */
+  startedAt: string;
+  judgeCalls: DetailedJudgeCall[];
+}
+
 type Row = Record<string, SQLOutputValue>;
+
+/** All runs, the newest first. */
+export function listRuns(db: DatabaseSync): RunInfo[] {
+  return db.prepare("SELECT * FROM runs ORDER BY id DESC").all().map(runFrom);
+}
 
 /** `null` if there is no such run. Every text is as it was stored, that is, redacted, also the ids of the cases. */
 export function readRun(db: DatabaseSync, runId: number): StoredRun | null {
-  // First: if the run is completed here, all of its attempts are there too, although another process may be writing.
-  const run = db.prepare("SELECT * FROM runs WHERE id = ?").get(runId);
-  if (!run) return null;
-  const all = (sql: string) => db.prepare(sql).all(runId);
-  const attempts = groupBy(all("SELECT * FROM attempts WHERE run_id = ? ORDER BY attempt_index"), "case_id");
-  const inRun = "JOIN attempts ON attempts.id = attempt_id WHERE run_id = ? ORDER BY grader_index";
-  const grades = groupBy(all(`SELECT grades.* FROM grades ${inRun}`), "attempt_id");
-  const judgeCalls = groupBy(all(`SELECT judge_calls.* FROM judge_calls ${inRun}, judge_calls.id`), "attempt_id");
+  // Another process can be writing this run: its status, attempts and grades have to be of the same moment.
+  return withSnapshot(db, () => {
+    const run = db.prepare("SELECT * FROM runs WHERE id = ?").get(runId);
+    if (!run) return null;
+    const attempts = Map.groupBy(attemptRows(db, WITHOUT_REQUESTS, "run_id = ?", [runId]), ({ row }) => row["case_id"]);
+    const cases = db.prepare("SELECT case_id, case_hash FROM cases WHERE run_id = ? ORDER BY rowid").all(runId);
+    return {
+      ...runFrom(run),
+      cases: cases.map((one) => ({
+        caseId: String(one["case_id"]),
+        caseHash: String(one["case_hash"]),
+        attempts: (attempts.get(one["case_id"]) ?? []).map(attemptFrom),
+      })),
+    };
+  });
+}
+
+/** The attempts of one case, by its id as it was stored. Empty if there is no such case, or if it never ran. */
+export function readAttempts(db: DatabaseSync, runId: number, caseId: string): DetailedAttempt[] {
+  const found = withSnapshot(db, () => attemptRows(db, EVERYTHING, "run_id = ? AND case_id = ?", [runId, caseId]));
+  return found.map(detailedAttemptFrom);
+}
+
+function detailedAttemptFrom(attempt: AttemptRows): DetailedAttempt {
+  const { row, judgeCalls } = attempt;
   return {
-    id: runId,
-    suiteName: String(run["suite_name"]),
-    targetId: String(run["target_id"]),
-    target: JSON.parse(String(run["target_json"])) as Target,
-    graders: JSON.parse(String(run["graders_json"])) as Grader[],
-    gradersHash: String(run["graders_hash"]),
-    label: textIn(run, "label"),
-    k: Number(run["k"]),
-    baselineRunId: numberIn(run, "baseline_run_id"),
-    startedAt: String(run["started_at"]),
-    status: run["status"] as StoredRun["status"],
-    stopReason: run["stop_reason"] as StoredRun["stopReason"],
-    cases: all("SELECT case_id, case_hash FROM cases WHERE run_id = ? ORDER BY rowid").map((one) => ({
-      caseId: String(one["case_id"]),
-      caseHash: String(one["case_hash"]),
-      attempts: (attempts.get(one["case_id"]) ?? []).map((row) =>
-        attemptFrom(row, grades.get(row["id"]) ?? [], judgeCalls.get(row["id"]) ?? []),
-      ),
-    })),
+    ...attemptFrom(attempt),
+    request: JSON.parse(String(row["request_json"])) as unknown,
+    outputFiles: JSON.parse(textIn(row, "output_files_json") ?? "null") as string[] | null,
+    finishReason: textIn(row, "finish_reason"),
+    responseModel: textIn(row, "response_model"),
+    systemFingerprint: textIn(row, "system_fingerprint"),
+    startedAt: String(row["started_at"]),
+    judgeCalls: judgeCalls.map(detailedJudgeCallFrom),
   };
 }
 
-function attemptFrom(row: Row, grades: Row[], judgeCalls: Row[]): StoredAttempt {
-  const code = row["error_code"] as TargetErrorCode | null;
+function detailedJudgeCallFrom(row: Row): DetailedJudgeCall {
+  return {
+    ...judgeCallFrom(row),
+    error: errorIn(row),
+    request: JSON.parse(String(row["request_json"])) as unknown,
+    responseText: textIn(row, "response_text"),
+    responseModel: textIn(row, "response_model"),
+    systemFingerprint: textIn(row, "system_fingerprint"),
+  };
+}
+
+interface AttemptRows {
+  row: Row;
+  grades: Row[];
+  judgeCalls: Row[];
+}
+
+interface Columns {
+  attempts: string;
+  judgeCalls: string;
+}
+
+const EVERYTHING: Columns = { attempts: "*", judgeCalls: "judge_calls.*" };
+const CALL_COLUMNS = [
+  "status",
+  "response_cache_hit",
+  "prompt_tokens",
+  "prompt_cache_hit_tokens",
+  "completion_tokens",
+  "reasoning_tokens",
+  "cost_nusd",
+  "spent_nusd",
+  "is_peak",
+];
+/** For whole runs. With long contexts, the requests are most of the database, and nothing that reads a run needs them. */
+const WITHOUT_REQUESTS: Columns = {
+  attempts: [
+    ...CALL_COLUMNS,
+    "id",
+    "case_id",
+    "attempt_index",
+    "error_code",
+    "error_message",
+    "passed",
+    "output_text",
+    "latency_ms",
+  ].join(", "),
+  judgeCalls: [...CALL_COLUMNS, "attempt_id", "grader_index", "call_order", "verdict"]
+    .map((name) => `judge_calls.${name}`)
+    .join(", "),
+};
+
+/** `where` chooses attempts by their columns. Three reads, so it has to be called inside a snapshot. */
+function attemptRows(db: DatabaseSync, columns: Columns, where: string, values: (number | string)[]): AttemptRows[] {
+  const all = (sql: string) => db.prepare(sql).all(...values);
+  const joined = `JOIN attempts ON attempts.id = attempt_id WHERE ${where} ORDER BY grader_index`;
+  const attempts = all(`SELECT ${columns.attempts} FROM attempts WHERE ${where} ORDER BY attempt_index`);
+  const grades = byAttempt(all(`SELECT grades.* FROM grades ${joined}`));
+  const judgeCalls = byAttempt(all(`SELECT ${columns.judgeCalls} FROM judge_calls ${joined}, judge_calls.id`));
+  return attempts.map((row) => ({
+    row,
+    grades: grades.get(row["id"]) ?? [],
+    judgeCalls: judgeCalls.get(row["id"]) ?? [],
+  }));
+}
+
+function byAttempt(rows: Row[]): Map<SQLOutputValue | undefined, Row[]> {
+  return Map.groupBy(rows, (row) => row["attempt_id"]);
+}
+
+function runFrom(row: Row): RunInfo {
+  return {
+    id: Number(row["id"]),
+    suiteName: String(row["suite_name"]),
+    targetId: String(row["target_id"]),
+    target: JSON.parse(String(row["target_json"])) as Target,
+    graders: JSON.parse(String(row["graders_json"])) as Grader[],
+    gradersHash: String(row["graders_hash"]),
+    label: textIn(row, "label"),
+    k: Number(row["k"]),
+    baselineRunId: numberIn(row, "baseline_run_id"),
+    startedAt: String(row["started_at"]),
+    finishedAt: textIn(row, "finished_at"),
+    status: row["status"] as RunInfo["status"],
+    stopReason: row["stop_reason"] as RunInfo["stopReason"],
+  };
+}
+
+function attemptFrom({ row, grades, judgeCalls }: AttemptRows): StoredAttempt {
   return {
     ...callFrom(row),
     attemptIndex: Number(row["attempt_index"]),
     status: row["status"] as StoredAttempt["status"],
-    error: code === null ? null : { code, message: String(row["error_message"]) },
+    error: errorIn(row),
     passed: booleanIn(row, "passed"),
     outputText: textIn(row, "output_text"),
     latencyMs: numberIn(row, "latency_ms"),
@@ -346,8 +463,9 @@ function callFrom(row: Row): Pick<StoredJudgeCall, "responseCacheHit" | "usage" 
   };
 }
 
-function groupBy(rows: Row[], column: string): Map<SQLOutputValue | undefined, Row[]> {
-  return Map.groupBy(rows, (row) => row[column]);
+function errorIn(row: Row): StoredAttempt["error"] {
+  const code = row["error_code"] as TargetErrorCode | null;
+  return code === null ? null : { code, message: String(row["error_message"]) };
 }
 
 function numberIn(row: Row, column: string): number | null {

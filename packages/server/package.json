@@ -1,0 +1,21 @@
+{
+  "name": "@llm-eval/server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p . && tsc -p tsconfig.test.json",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.2.0",
+    "@llm-eval/core": "workspace:*",
+    "hono": "^5.0.6"
+  },
+  "engines": {
+    "node": ">=26.11.0"
+  }
+}
