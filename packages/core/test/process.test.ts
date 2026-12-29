@@ -247,6 +247,17 @@ test("the tree of a process is read from the output of ps", () => {
   assert.deepEqual(processTree(lines, 5), [], "it is not there any more");
 });
 
+test("0 and negative numbers are no process and never reach process.kill", async (t) => {
+  assert.deepEqual(processTree("      0       0\n    -1       0\n      1       0\n\n", 0), []);
+  assert.deepEqual(processTree("      7       0\n      0       7\n     -1       7\n      8       7\n\n", 7), [7, 8]);
+  assert.deepEqual(idsIn("ERROR 0: PID 0, PID 4242"), [4242]);
+
+  hideKillTools(t);
+  const kill = t.mock.method(process, "kill", () => true);
+  await Promise.all([0, -1].map((pid) => assert.rejects(killTree(pid), /^RangeError: Not the id of a process/)));
+  assert.equal(kill.mock.callCount(), 0);
+});
+
 test("the processes that taskkill names have to be gone, whatever language it speaks", async (t) => {
   const says = `ERROR: The process with PID 4242 (child process of PID ${process.pid}) could not be terminated.
     Процесс с идентификатором 4343, дочерний процесс 4242, завершен.`;

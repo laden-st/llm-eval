@@ -186,12 +186,17 @@ async function killTreeOnWindows(pid: number): Promise<void> {
   }
 }
 
+/** `process.kill` takes 0 and negative numbers for whole groups of processes, among them our own. */
+const isProcessId = (id: number | undefined): id is number => id !== undefined && id > 0;
+
 /**
  * The processes that `taskkill` names. It answers 255 also if one of them ended by itself in the meantime, for example a shell whose
  * program was just killed. Its text is in the language of the system, but the ids can be read. Our own is there as the parent.
  */
 export function idsIn(output: string): number[] {
-  return [...new Set((output.match(/\d+/g) ?? []).map(Number))].filter((pid) => pid !== process.pid);
+  return [...new Set((output.match(/\d+/g) ?? []).map(Number))].filter(
+    (pid) => isProcessId(pid) && pid !== process.pid,
+  );
 }
 
 /** Asks up to `tries` times more, because a process needs a moment to end. */
@@ -223,7 +228,11 @@ async function killTreeOnPosix(pid: number): Promise<void> {
 
 /** The process and all below it, from lines with the ids of a process and of its parent. Parents come first. Empty if it is not there. */
 export function processTree(lines: string, root: number): number[] {
-  const rows = lines.split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  // An empty line would be the process 0.
+  const rows = lines
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/).map(Number))
+    .filter(([pid]) => isProcessId(pid));
   const tree = rows.some(([pid]) => pid === root) ? [root] : [];
   // The list grows while it is read, until the last ones have no children.
   for (const parent of tree) {
@@ -235,6 +244,7 @@ export function processTree(lines: string, root: number): number[] {
 }
 
 function killOne(pid: number): void {
+  if (!isProcessId(pid)) throw new RangeError(`Not the id of a process: ${pid}`);
   try {
     process.kill(pid, "SIGKILL");
   } catch (error) {

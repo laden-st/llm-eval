@@ -10,7 +10,7 @@ tests must reproduce them to 1e-6.
 - A target error (timeout, exit code, HTTP error after the retries) is an attempt that did not pass. A program that
   crashes is a regression, not a gap in the data.
 - An attempt that never ran, because the budget ended or the run was interrupted, is no attempt. Such a run is `incomplete`.
-- An attempt whose judge failed is `ungraded`. It is not part of `n_i`, and its run is `incomplete` too.
+- An attempt whose judge failed, or that was stopped halfway, is `ungraded`. It is not part of `n_i`, and its run is `incomplete` too.
 
 ## Repeats: pass@k and pass^k
 
@@ -21,7 +21,8 @@ pass@k_i = 1 - C(n_i - c_i, k) / C(n_i, k)
 pass^k_i =     C(c_i, k)       / C(n_i, k)
 ```
 
-`C(a, b)` is 0 if `b > a`. The value of a suite is the mean over its cases. For `k > n_i` the value is `null`, not a guess.
+`C(a, b)` is 0 if `b > a`. The value of a suite is the mean over its cases. For `k > n_i` the value is `null`, not a guess, and so is that
+of the suite: the mean of the other cases would be that of a selection.
 
 These estimators are unbiased if the attempts of a case are independent. The obvious alternative `(c_i / n_i)^k` is not:
 with a true pass rate of 0.7, `n = 5` and `k = 3`, the true `pass^3` is 0.343. The estimator above has the expected value
@@ -72,10 +73,12 @@ With grades of 1 for all three files, NDCG@5 is 1.061606 / 2.130930 = 0.498189.
 ## Comparing run A with run B
 
 The unit is the case, not the attempt: attempts of one case are not independent of each other. Cases are paired by `caseId`.
-A case takes part only if both runs have at least one attempt of it and its input and expectation are the same in both. The
-report names the cases that were left out and why: missing in one run, or changed.
+A case takes part only if both runs have at least one attempt of it that is not `ungraded`, and its input and expectation are the same in
+both. The report names the cases that were left out and why: missing in one run, changed, or without a graded attempt.
 
-For each case, `d_i = value_B(i) - value_A(i)`, where the value is `c_i / n_i` or the mean of a metric over the attempts.
+For each case, `d_i = value_B(i) - value_A(i)`, where the value is `c_i / n_i` or the mean of a metric over the attempts. An attempt that
+ended with an error has no score, so it counts in the pass rate and not in the metrics. Metrics are compared only if both runs
+have the same graders. Differences below 10^-9 count as equal: the same scores in another order have another last digit.
 
 | Class         | Condition                |
 | ------------- | ------------------------ |
@@ -100,7 +103,7 @@ With one attempt per case this is the exact McNemar test. Examples: 1 against 7 
 Used for the size of a change. `B = 10000` resamples of the `N` differences, drawn from a seeded generator, so the same two
 runs give the same numbers.
 
-- Confidence interval: the 2.5 % and 97.5 % percentiles of the resampled means.
+- Confidence interval: the 2.5 % and 97.5 % percentiles of the resampled means, by the nearest rank.
 - With fewer than 10 cases, or if all differences are equal, interval and p-value are `null`. Centring would leave only zeros, and one
   single changed case would get p = 0.0001.
 - p-value: the differences are centred, `d_i - mean(d)`, and resampled.
@@ -125,8 +128,11 @@ comparisons with `p < 0.05`:
 
 ### `--fail-on-regression`
 
-Exit code 1 if at least one case is a `regression`, or if the mean pass rate fell and the sign test gives `p < 0.05`. The
-second rule finds a drift where many cases go from `pass` to `flaky`.
+Exit code 1 if at least one case is a `regression`, or if the mean pass rate fell, more cases fell than rose (`l > w`) and the
+sign test gives `p < 0.05`. The second rule finds a drift where many cases go from `pass` to `flaky`.
+
+It needs `l > w`, because the test is two-sided. If 14 cases rise by 0.1 and 3 fall by 0.8, the mean falls by 0.059, but p = 0.012726
+speaks for the rise. The gate gives 0 then, and the comparison still has the mean that fell.
 
 Exit code 3, no verdict, if a run is incomplete, if the graders of the two runs differ (a stricter `min` is not a worse model),
 or if no case could be paired. Cases that are missing or changed do not fail the gate, but are always named.
@@ -152,11 +158,14 @@ How often the first rule is wrong or blind, for a model whose cases pass with th
 - Scores: win 1, tie 0.5, `inconsistent` 0.5, loss 0.
 - Against `expected.reference`, both runs of a comparison meet the same opponent. The grade passes at `min`, by default 0.5 ("not
   worse"). An `inconsistent` pair proves nothing in either direction, so it does not fail an attempt by itself, but it is always
-  shown.
+  shown. A `min` above 0.5 asks for a win, so there a tie and an `inconsistent` pair fail.
 - Against the baseline, the grade never passes or fails an attempt. Only the new run can lose there, so chance alone would look like
   a regression. Wins and losses are reported on their own, with a sign test over cases (sign of the mean score minus 0.5).
-- Without an opponent (no baseline, or its attempt is missing or an error), the grade has no score and says why.
-- An answer longer than `maxAnswerBytes` is cut for the judge, and the grade says so.
+- Without an opponent (no baseline, its attempt is missing, an error or `ungraded`, or the case has changed), the grade has no score and
+  says why.
+- Two answers with the same text are a `tie` without a call. In both orders it would be the same prompt, so the judge could only contradict
+  itself.
+- An answer longer than `maxAnswerBytes` is cut for the judge, and the grade says so. The other answer of a pair is cut in the same way.
 - `judgeConsistency` = consistent pairs / all pairs, `null` without pairs. A low value means the judge should not be believed.
 
 ## Cost, tokens and latency
@@ -176,7 +185,8 @@ price is peak or off-peak by the moment the request starts; DeepSeek does not sa
 
 Every answer has two amounts. **Cost** is always at the peak price, so that two runs can be compared although one ran at night.
 **Spent** is what this run paid: at the price of that moment, with all retries, and 0 for an answer from the local cache. A model without
-a price has `null` for both, not 0.
+a price has `null` for both, not 0. So has a program or an MCP tool. A request that ended without its tokens (a timeout, a 5xx) has the cost
+`null` too, but its whole reservation as spending; one that was refused with 4xx has 0 for both.
 
 Example, `deepseek-flash`, 8000 hit, 2000 miss, 500 output: 0.001248 USD at peak, 0.000624 off-peak.
 
@@ -185,14 +195,18 @@ moment from now until the timeout is at peak. A token of a byte-level tokenizer 
 least as many bytes as the prompt has tokens. If a provider reports more, the run shows a warning.
 `maxTokens` is at most 1,000,000, so that this sum can be counted exactly (D4).
 
-| Metric                 | Formula                                                                                             |
-| ---------------------- | --------------------------------------------------------------------------------------------------- |
-| `totalCostUsd`         | sum of cost over all answers and judge calls, with the number of calls without a price next to it   |
-| `totalSpentUsd`        | sum of spent, in the same way; this is what `--max-cost` limits                                     |
-| `costPerPass`          | `totalCostUsd` / cases with the verdict `pass`; `null` if there are none, or if a call has no price |
-| `promptCacheHitRate`   | sum of hit tokens / sum of prompt tokens, `null` without tokens                                     |
-| `responseCacheHitRate` | answers from the local cache / all answers                                                          |
-| `peakShare`            | requests at peak / requests with a price                                                            |
+| Metric                 | Formula                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `totalCostUsd`         | sum of cost over all answers and judge calls, with the number of calls without a known cost next to it          |
+| `totalSpentUsd`        | sum of spent, in the same way; this is what `--max-cost` limits                                                 |
+| `costPerPass`          | `totalCostUsd` / cases with the verdict `pass`; `null` if there are none, or if the cost of a call is not known |
+| `promptCacheHitRate`   | sum of hit tokens / sum of prompt tokens, of answers and judge calls; `null` without tokens                     |
+| `responseCacheHitRate` | answers from the local cache / all answers, without the judge calls                                             |
+| `peakShare`            | answers and judge calls at peak / those with a price, without the ones from the local cache                     |
+
+`promptCacheHitRate` is about the cache of the provider, but it also counts answers and judge calls from the local `response_cache`, with the
+tokens that were stored when they were made. So a run that takes everything from the local cache shows the rate of the requests that
+once filled it, although it has sent none itself.
 
 `costPerPass` and `max-cost-usd` use the cost and not the spending, because otherwise a repeated run would look free and a run at
 peak would look like a regression.

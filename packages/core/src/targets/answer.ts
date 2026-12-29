@@ -94,5 +94,9 @@ export async function limitedFetch(url: string | URL, init?: RequestInit): Promi
       },
     }),
   );
-  return new Response(counted, response);
+  // `fetch` has already unpacked the body, but its headers still describe the packed one.
+  const headers = new Headers(response.headers);
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  return new Response(counted, { status: response.status, statusText: response.statusText, headers });
 }

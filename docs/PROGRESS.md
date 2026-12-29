@@ -4,14 +4,82 @@
 | ------------ | -------------------------------------------------------------------------- | ----------------------------------- | ------- |
 | Checkpoint 0 | Versions, architecture, decisions, methodology                             | done                                |         |
 | M1           | Workspace, contracts, database, pricing, budget, response cache, redaction | done                                | `xhigh` |
-| M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | **ready for review, not committed** | `xhigh` |
-| M3           | Judge, statistics, compare, runner, reporters, CLI end to end              |                                     | `xhigh` |
+| M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | done (`5340686`)                    | `xhigh` |
+| M3a          | Judge, statistics, compare, runner in `packages/core`                      | **ready for review, not committed** | `xhigh` |
+| M3b          | Reporters and `packages/cli`, end to end                                   |                                     | `high`  |
 | M4           | HTTP API, SSE, UI with 3 screens                                           |                                     | `high`  |
 | M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       |                                     | `high`  |
 
 The definition of done of each milestone is in [ARCHITECTURE.md](ARCHITECTURE.md#milestones).
 
-## M2 (2026-12-28): ready for review, not committed
+## M3a (2026-12-28, fixes 2026-12-29): ready for review, not committed
+
+New in `packages/core/src`: `graders/judge.ts`, `stats/` (`random.ts`, `aggregate.ts`, `compare.ts`), `runner.ts`, and `targets/ask.ts`, which
+the target and the judge share (D17). New in `test`: `judge.test.ts`, `stats.test.ts`, `runner.test.ts`, `answer.test.ts` and `run-mock.ts`, a
+chat API for the target and the judge. Changed: `db/runs.ts` (`readRun()`), `db/response-cache.ts` (`judgeCacheKey()`), `db/migrations.ts` (a
+comment), `index.ts`, `process.test.ts`, the documents, and two things left from the review of M2:
+
+- `process.ts`: 0 and negative numbers are no process and never reach `process.kill`, which takes them for a whole group.
+- `targets/answer.ts`: `limitedFetch()` drops `content-encoding` and `content-length`, which described the packed body.
+
+No new dependency.
+
+### Commands and results
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`, on 2026-12-29, after the last change of the code, started at the same time:
+exit code 0 each. 245 tests, all passed, none skipped, in 26 s. After it, only this file was changed.
+
+The run before it on the same day failed twice: `lint` for the form of two new tests, and `several processes can create the same files at the
+same time` in `db.test.ts`. The second is a bug in the code of M1 and is not fixed, see the weak spots.
+
+### Review
+
+One round by a fresh agent. There was no second one, because the usage limit of the session was near. The fixes were checked only by the author: 25 lines were
+broken one at a time in a copy, among them every fix with code, and a test had to fail. All 25 did, and the unchanged copy passed.
+
+| Round | Found             | Fixed | Left |
+| ----- | ----------------- | ----- | ---- |
+| 1     | 5 should, 5 minor | 10    | none |
+
+The worst: if the cost of an answer could not be counted (an absurd price and an absurd number of tokens), its reservation stayed open, the other
+workers waited for it for ever, and Ctrl+C did not help. Also: the verdict about equal answers depended on `--concurrency`, and the upper end of
+the confidence interval, the estimate and the end of the other workers after a crash had no test that could fail.
+
+### Fixes after the review of the owner (2026-12-29)
+
+- The second rule of the gate also needs more losses than wins. Before, it gave 1 for a mean that fell although the sign test was significant
+  for a rise.
+- An `ungraded` attempt of the baseline is no opponent for the judge any more, although it can have an answer. The grade says so.
+- `signTest()` returns `p = 1` at once if nothing changed. The result was the same before, by way of a shift by -1.
+- METHODOLOGY.md says that `promptCacheHitRate` also counts answers and judge calls from the local cache. The code was like this already.
+
+The tests of the first two failed with the old code. No fresh agent has looked at these fixes.
+
+### Known weak spots
+
+- **A race in `db/open.ts`, not fixed:** `refuseOthers()` reads `application_id` and `user_version` one after the other and not in one
+  transaction. If another process creates the same new file between the two, a good database is refused as one "of another program", and the
+  test above fails now and then. A small script with this order showed it; with `BEGIN` before the first read it did not happen.
+- One verdict in a wrong form makes the run `incomplete`. It is not asked for again (D17).
+- The estimate is far above the real cost, above all for judges: six bytes for each byte of `maxAnswerBytes`.
+- A process that is killed leaves its run as `running` for ever. The gate gives 3 for it.
+- `--require-off-peak` looks at the start of a request. One that starts at 00:59 is finished after 01:00.
+- The judge sees `input` of the case and not the messages that were made from it.
+
+### Not checked
+
+- A real API, for the target and for the judge: how good the prompts of the judge are is not known.
+- Linux and macOS.
+- A run with thousands of cases: how long `readRun()` and the bootstrap take.
+
+### For M3b
+
+- `estimateSuite()` for `estimate` and for the lines before a run, with `LoadedSuite.warnings` and `lastCompletedRun()`.
+- `runSuite()` wants `warn`, a `signal` for Ctrl+C, and `createRedactor(env, apiKeyNames(suite))` in the store. It has no hook for progress yet.
+- Exit codes: `stopReason` other than `null` is 3, `interrupted` 130, and `compareRuns().gate.exitCode` with `--fail-on-regression`.
+- `summarizeRun()` and `compareRuns()` give numbers and `null`; texts of answers in them can have control characters and Markdown.
+
+## M2 (2026-12-28): done (`5340686`)
 
 New in `packages/core/src`: `template.ts`, `process.ts`, `targets/` (`openai.ts`, `cli.ts`, `mcp.ts`, `answer.ts`), `graders/`
 (`deterministic.ts`, `retrieval.ts`, `citations.ts`). New in `test`: one file for each part, and `mcp-mock.ts`, a server with
@@ -66,19 +134,6 @@ citation grader need quadratic time (20 s for 200,000 characters), and that Ctrl
 - Node 26.11 to 26.14; only 26.15.1 was used.
 - The wait of 5 minutes in `fetch`: read in the source of Node, not waited for.
 
-### For M3
-
-- Before the first call: `prepareProgram()` for a `cli` target and for `mcp` over stdio (it needs `--root` and `apiKeyNames()`), `loadManifest()` for
-  `citations`, and the `warnings` of the loader to `stderr`.
-- Order for an attempt: `fillTarget()` for the key of the cache, lookup, call, `rankedFiles()`, graders. `rankedFiles()` can throw a `TargetError`; do
-  not cache such an answer.
-- Budget: `callChat({ onRequest })` waits before each request. There, call
-  `budget.reserve(() => requestBound(request, pricing, now()))` and throw if it is `null`. The function that it returns gets the tokens
-  for `settle()`, or `null` for `settleUnknown()`. `MAX_TRIES` is what `estimateRun()` needs for `times`.
-- The judge can use `callChat()` as it is: `ChatModel` accepts its settings, with `thinking: null` too.
-- `gradeDeterministic()` wants the cost at the peak price, also for a cached answer.
-- Call `session.close()` in every case, also after an abort. It can reject; that is a message for the user and no failed attempt.
-
 ## M1 (2026-12-27): done
 
 Only `packages/core` exists. The file map with one line for each file is in [ARCHITECTURE.md](ARCHITECTURE.md#packages).
@@ -126,7 +181,6 @@ Left on purpose:
 
 - Two keys of one object that are both secrets become one entry `[REDACTED]`. Nothing leaks, one value is lost.
 - An input named `__proto__` is dropped without a message.
-- `responseCacheKey()` takes a target. The judge of M3 needs its own function next to it, with the same `hashOf()` and `FORMAT`.
 - `gradersHash` contains `timeoutMs` and `apiKeyEnv` of the judge, so renaming that variable gives "no verdict" and never a wrong one.
 - Looking at a foreign database in WAL mode can leave empty `-shm` and `-wal` files next to it. Its own files stay the same.
 - A message can name an id or a model of the suite.

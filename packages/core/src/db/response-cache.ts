@@ -5,9 +5,11 @@ import { z } from "zod";
 
 import { hashOf } from "../canonical.ts";
 import { normalizePath, targetOutputSchema } from "../contracts.ts";
-import type { Case, Target, TargetOutput } from "../contracts.ts";
+import type { Case, Grader, Target, TargetOutput } from "../contracts.ts";
 import { insert } from "./insert.ts";
 import type { Store } from "./insert.ts";
+
+type Judge = Extract<Grader, { type: "llm-judge" }>["judge"];
 
 /** Raise it when the meaning of a key or of a stored answer changes. Old entries are then not found any more. */
 const FORMAT = 1;
@@ -42,6 +44,14 @@ export function responseCacheKey(target: Target, { dir, input, sent, attemptInde
   );
   if ("cwd" in target) parameters["cwd"] = normalizePath(resolve(dir, target.cwd));
   return hashOf({ format: FORMAT, parameters, sent: hashOf(sent), input: hashOf(input), attemptIndex });
+}
+
+/**
+ * The key of a judge call: its settings, except those that do not change an answer, and its prompt before the nonce is put in. With
+ * the nonce, no call would ever be found again. Without `attemptIndex`: the same answer gets the same verdict.
+ */
+export function judgeCacheKey({ apiKeyEnv: _key, timeoutMs: _timeout, ...parameters }: Judge, prompt: unknown): string {
+  return hashOf({ format: FORMAT, judge: parameters, sent: hashOf(prompt) });
 }
 
 const storedOutput = z

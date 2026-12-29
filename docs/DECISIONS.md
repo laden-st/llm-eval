@@ -136,13 +136,16 @@ Differences from the initial plan:
   parameter that is sent (with `thinking`, `reasoningEffort`, `maxTokens`, `responseFormat`), seed, prompt hash, input
   hash and `attemptIndex`. Entries older than 7 days are not used. For `cli` and `mcp` the cache is off unless the target has
   a `targetRevision`, which then is part of the key together with the program, `cwd` and arguments, or the server, tool and
-  arguments. What is cached is the answer; ranked files are taken out of it after the lookup. Judge calls are keyed by their prompt before the nonce is put in.
+  arguments. What is cached is the answer; ranked files are taken out of it after the lookup. Judge calls are keyed by the settings of the
+  judge and their prompt before the nonce is put in, without `attemptIndex`: the same answer gets the same verdict, also if
+  several attempts ask at the same time, because the later ones wait for the first. With `--no-cache` each asks for itself.
 - **In code:** `responseCacheKey()` takes every field of the target except a short list of those that do not change an answer (templates,
   which are in it as they were sent, `files`, limits, `apiKeyEnv`). A parameter that is added later is in the key by itself. `cwd` is
   in it as an absolute path with `/`, and `passEnv` with its names, not its values.
 - **Why:** Without `attemptIndex`, all repeats would be the first answer and `pass^k` would be `pass@1`. Without the age limit, a
   model behind an unchanged name (`deepseek-flash` moved to a new version on 2026-12-14) would never be asked again. With the
   nonce in the key, a judge call would never hit.
+- **Not written:** an answer whose ranked files or whose verdict cannot be read. A second run would only find the same error again.
 - **Not used either:** an entry from the future, because the clock was wrong when it was written, and one that does not have the shape of
   an answer. Both count as missing.
 - **Rejected:** Joining the parts as strings (`"a" + "bc"` equals `"ab" + "c"`).
@@ -287,6 +290,19 @@ Differences from the initial plan:
   finding.
 - **Trade-off:** A server over stdio that speaks only the new protocol is refused; the other way round, some old ones would be. After a crash,
   all later cases of the run fail.
+
+## D17. One way for every question of a run
+
+- **Decision:** `ask()` in `targets/ask.ts` takes the questions to the target and to the judges the same way: response cache, Ctrl+C and
+  peak, budget, target, response cache. If a run has to stop, it says so in its result (`halt`) and does not throw. Before each
+  request, also a retry, Ctrl+C and the peak are looked at twice: before the wait for the budget and after it.
+- **Why:** The rules about money and the peak stand in one place. During the wait, the peak can begin or the user can give up.
+- **An attempt that was stopped halfway is `ungraded`** and stored, not dropped: its first requests can have been billed, and the
+  database has to show what was spent.
+- **Verdicts** name a place (`first`, `second`) and not an answer, so that a judge cannot prefer a letter. A verdict in another form is
+  an error of the judge and is not asked for again: with the same prompt, a judge that is set to repeat itself gives the same.
+- **Rejected:** An own path for the judge, as a second place that could forget the budget. Marking an attempt as failed if its judge failed.
+- **Trade-off:** One verdict in a wrong form makes the whole run `incomplete`. A judge that does not know `response_format` cannot be used.
 
 ## Forbidden packages
 

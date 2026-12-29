@@ -1,3 +1,5 @@
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+
 import { canonicalJson, sha256 } from "../canonical.ts";
 import type { Case, Grade, Grader, Target, TargetErrorCode, TargetOutput, Usage } from "../contracts.ts";
 import type { Pricing } from "../pricing/snapshot.ts";
@@ -207,4 +209,148 @@ export function lastCompletedRun({ db, redact }: Store, suiteName: string, targe
     )
     .get({ id }) as { spent: number; unpriced: number };
   return { id, spentNusd: sums.spent, unpricedCalls: sums.unpriced };
+}
+
+export type StoredJudgeCall = Pick<
+  NewJudgeCall,
+  | "graderIndex"
+  | "callOrder"
+  | "status"
+  | "verdict"
+  | "responseCacheHit"
+  | "usage"
+  | "costNusd"
+  | "spentNusd"
+  | "isPeak"
+>;
+
+export interface StoredAttempt extends Pick<
+  NewAttempt,
+  "attemptIndex" | "status" | "error" | "passed" | "responseCacheHit" | "costNusd" | "spentNusd" | "isPeak" | "grades"
+> {
+  outputText: string | null;
+  latencyMs: number | null;
+  usage: Usage | null;
+  judgeCalls: StoredJudgeCall[];
+}
+
+export interface StoredCase {
+  caseId: string;
+  caseHash: string;
+  attempts: StoredAttempt[];
+}
+
+/** What the statistics, a comparison and the judge need of a run. */
+export interface StoredRun {
+  id: number;
+  suiteName: string;
+  targetId: string;
+  graders: Grader[];
+  gradersHash: string;
+  k: number;
+  baselineRunId: number | null;
+  status: "running" | "completed" | "incomplete";
+  stopReason: StopReason | null;
+  /** In the order of the dataset. A case can have fewer than `k` attempts. */
+  cases: StoredCase[];
+}
+
+type Row = Record<string, SQLOutputValue>;
+
+/** `null` if there is no such run. Every text is as it was stored, that is, redacted, also the ids of the cases. */
+export function readRun(db: DatabaseSync, runId: number): StoredRun | null {
+  // First: if the run is completed here, all of its attempts are there too, although another process may be writing.
+  const run = db.prepare("SELECT * FROM runs WHERE id = ?").get(runId);
+  if (!run) return null;
+  const all = (sql: string) => db.prepare(sql).all(runId);
+  const attempts = groupBy(all("SELECT * FROM attempts WHERE run_id = ? ORDER BY attempt_index"), "case_id");
+  const inRun = "JOIN attempts ON attempts.id = attempt_id WHERE run_id = ? ORDER BY grader_index";
+  const grades = groupBy(all(`SELECT grades.* FROM grades ${inRun}`), "attempt_id");
+  const judgeCalls = groupBy(all(`SELECT judge_calls.* FROM judge_calls ${inRun}, judge_calls.id`), "attempt_id");
+  return {
+    id: runId,
+    suiteName: String(run["suite_name"]),
+    targetId: String(run["target_id"]),
+    graders: JSON.parse(String(run["graders_json"])) as Grader[],
+    gradersHash: String(run["graders_hash"]),
+    k: Number(run["k"]),
+    baselineRunId: numberIn(run, "baseline_run_id"),
+    status: run["status"] as StoredRun["status"],
+    stopReason: run["stop_reason"] as StoredRun["stopReason"],
+    cases: all("SELECT case_id, case_hash FROM cases WHERE run_id = ? ORDER BY rowid").map((one) => ({
+      caseId: String(one["case_id"]),
+      caseHash: String(one["case_hash"]),
+      attempts: (attempts.get(one["case_id"]) ?? []).map((row) =>
+        attemptFrom(row, grades.get(row["id"]) ?? [], judgeCalls.get(row["id"]) ?? []),
+      ),
+    })),
+  };
+}
+
+function attemptFrom(row: Row, grades: Row[], judgeCalls: Row[]): StoredAttempt {
+  const code = row["error_code"] as TargetErrorCode | null;
+  return {
+    ...callFrom(row),
+    attemptIndex: Number(row["attempt_index"]),
+    status: row["status"] as StoredAttempt["status"],
+    error: code === null ? null : { code, message: String(row["error_message"]) },
+    passed: booleanIn(row, "passed"),
+    outputText: textIn(row, "output_text"),
+    latencyMs: numberIn(row, "latency_ms"),
+    grades: grades.map((grade) => ({
+      graderIndex: Number(grade["grader_index"]),
+      type: grade["type"] as Grade["type"],
+      passed: booleanIn(grade, "passed"),
+      score: numberIn(grade, "score"),
+      details: JSON.parse(String(grade["details_json"])) as Grade["details"],
+    })),
+    judgeCalls: judgeCalls.map(judgeCallFrom),
+  };
+}
+
+function judgeCallFrom(row: Row): StoredJudgeCall {
+  return {
+    ...callFrom(row),
+    graderIndex: Number(row["grader_index"]),
+    callOrder: row["call_order"] as StoredJudgeCall["callOrder"],
+    status: row["status"] as StoredJudgeCall["status"],
+    verdict: textIn(row, "verdict"),
+  };
+}
+
+/** The columns that attempts and judge calls have in common. */
+function callFrom(row: Row): Pick<StoredJudgeCall, "responseCacheHit" | "usage" | "costNusd" | "spentNusd" | "isPeak"> {
+  const promptTokens = numberIn(row, "prompt_tokens");
+  const reasoningTokens = numberIn(row, "reasoning_tokens");
+  return {
+    responseCacheHit: row["response_cache_hit"] === 1,
+    usage:
+      promptTokens === null
+        ? null
+        : {
+            promptTokens,
+            promptCacheHitTokens: Number(row["prompt_cache_hit_tokens"]),
+            completionTokens: Number(row["completion_tokens"]),
+            ...(reasoningTokens !== null && { reasoningTokens }),
+          },
+    costNusd: numberIn(row, "cost_nusd"),
+    spentNusd: numberIn(row, "spent_nusd"),
+    isPeak: booleanIn(row, "is_peak"),
+  };
+}
+
+function groupBy(rows: Row[], column: string): Map<SQLOutputValue | undefined, Row[]> {
+  return Map.groupBy(rows, (row) => row[column]);
+}
+
+function numberIn(row: Row, column: string): number | null {
+  return row[column] === null ? null : Number(row[column]);
+}
+
+function textIn(row: Row, column: string): string | null {
+  return row[column] === null ? null : String(row[column]);
+}
+
+function booleanIn(row: Row, column: string): boolean | null {
+  return row[column] === null ? null : row[column] === 1;
 }

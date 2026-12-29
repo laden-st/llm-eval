@@ -1,8 +1,7 @@
 # Architecture
 
-Status: M1 and M2 are built (`packages/core`, without judge, statistics, runner and reporters). The rest is the design from
-Checkpoint 0 (2026-12-27). When code and this document disagree, the code is right and this document gets fixed in the same
-commit.
+Status: M1, M2 and M3a are built (`packages/core`, without the reporters). The rest is the design from Checkpoint 0
+(2026-12-27). When code and this document disagree, the code is right and this document gets fixed in the same commit.
 
 Why things are the way they are is in [DECISIONS.md](DECISIONS.md). Formulas are in [METHODOLOGY.md](METHODOLOGY.md).
 
@@ -39,7 +38,7 @@ suite.yaml + dataset.json
 Only `packages/core` exists; each of the others is created by the milestone that needs it. `core` never imports `server`, `web`
 or `cli`: `packages/core/test/boundaries.test.ts` reads the imports and holds this.
 
-Files of `packages/core/src`; those of M3 are planned. One file, one job; functions and plain objects, no container and no
+Files of `packages/core/src`; those of M3b are planned. One file, one job; functions and plain objects, no container and no
 base classes. `index.ts` exports what the other packages may use.
 
 | Path                                                         | Job                                                                                      | Milestone |
@@ -61,11 +60,12 @@ base classes. `index.ts` exports what the other packages may use.
 | `targets/cli.ts`                                             | `callCli()`: one run of a program                                                        | M2        |
 | `targets/mcp.ts`                                             | `openMcp()`: one session for a run, with `call()` and `close()`                          | M2        |
 | `targets/answer.ts`                                          | JSON of an answer, its ranked files, quotes for error messages                           | M2        |
+| `targets/ask.ts`                                             | `ask()`: the way of every question of a run through cache, peak and budget; its cost     | M3a       |
 | `graders/deterministic.ts`, `retrieval.ts`, `citations.ts`   | Pure functions from output and expectation to a grade                                    | M2        |
-| `graders/judge.ts`                                           | Rubric and pairwise judge                                                                | M3        |
-| `stats/aggregate.ts`, `stats/compare.ts`, `stats/random.ts`  | Metrics of a run, paired diff, seeded generator                                          | M3        |
-| `runner.ts`                                                  | Worker pool, cancellation, order of the steps above                                      | M3        |
-| `report/terminal.ts`, `report/markdown.ts`, `report/json.ts` | Output                                                                                   | M3        |
+| `graders/judge.ts`                                           | Rubric and pairwise judge: prompts, verdicts, both orders, bound of a request            | M3a       |
+| `stats/aggregate.ts`, `stats/compare.ts`, `stats/random.ts`  | Metrics of a run, paired diff with the CI gate, seeded generator                         | M3a       |
+| `runner.ts`                                                  | `estimateSuite()`; `runSuite()`: checks, worker pool, cancellation, storing              | M3a       |
+| `report/terminal.ts`, `report/markdown.ts`, `report/json.ts` | Output                                                                                   | M3b       |
 
 Data files: `packages/core/data/pricing-deepseek.json` and `packages/core/data/cn-holidays.json`. Both can be replaced
 with `pricing:` and `holidays:` in a suite: paths of files in the same format.
@@ -240,7 +240,10 @@ set or a program that cannot be started, is a `ConfigError`.
 An attempt passes if the target answered and no grade has `passed: false`.
 
 If a judge call fails after its retries, or does not fit into the budget, nobody knows whether the attempt is good. It is then
-`ungraded`: the answer and its cost are stored, it counts neither as passed nor as failed, and the run is `incomplete`.
+`ungraded`: the answer and its cost are stored, it counts neither as passed nor as failed, and the run is `incomplete`. The message of the
+attempt says what happened to the judge. The same holds for an attempt that was stopped halfway (Ctrl+C, or no place in the budget or the
+start of the peak before a retry), because its first requests can have cost something. After a judge has failed, the other judges of
+the attempt are not asked.
 
 | Type                                           | Needs                                                              | Result                                                                                                                                                                                                           |
 | ---------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -270,8 +273,13 @@ neither does an invented `[Makefil:10]`. The details show the first 20 wrong one
 `maxTokens` are not tried again. `fetch` waits at most 5 minutes for the headers, whatever `timeoutMs` says.
 
 Programs and MCP tools are not tried again. A run uses one MCP connection; if it breaks, the calls after it are errors too. If only the
-stream of one answer over HTTP breaks, the SDK does not end the call: it ends with `timeout`, and the message has the reason. Ctrl+C stops
-new attempts, aborts the running ones and leaves an `incomplete` run.
+stream of one answer over HTTP breaks, the SDK does not end the call: it ends with `timeout`, and the message has the reason. The server is
+started or asked only when the response cache does not have an answer. If that fails, all attempts have the same error. If it cannot be
+stopped at the end, that is a warning.
+
+Ctrl+C stops new attempts, aborts the running ones and leaves an `incomplete` run. Its `stop_reason` is the first of `budget`, `peak` and
+`interrupted` that happened, and `ungraded` only if there was none. After `budget` or `peak` the attempts that are running come to their
+end, but no new one starts. An unexpected error, for example of the database, stops everything: `crashed`, and the error is thrown.
 
 ## Database
 
@@ -340,7 +348,7 @@ CREATE TABLE attempts (
   reasoning_tokens INTEGER,
   cost_nusd INTEGER,                     -- this answer at peak price; null without a price
   spent_nusd INTEGER,                    -- what this run paid, with retries; 0 for a cache hit
-  is_peak INTEGER,                       -- null if the target has no price
+  is_peak INTEGER,                       -- null without a price, and for a cache hit
   response_model TEXT,
   system_fingerprint TEXT,
   finish_reason TEXT,
@@ -389,13 +397,15 @@ An attempt with its grades and judge calls is written in one transaction, also w
 Every row is written by `insert()` in `db/insert.ts`, where every text passes `redact()` once more. Only columns with words, hashes
 and times of our own code are left out (status, error code, hash, time): a variable `TOKEN_STATE=ungraded` would otherwise
 change the status of an attempt. Attempts that never ran have no row; the run is
-then `incomplete`. Summaries are computed from these rows when read, so there is no second copy that can be wrong.
+then `incomplete`. `readRun()` gives a run back as the statistics need it, with the ids as they were stored.
+Summaries are computed from these rows when read, so there is no second copy that can be wrong.
 
 ## Budget
 
 1. `estimate` prints the upper bound of the whole run, with the judge calls, and what the last completed run of the same suite
    and target spent, if there is one. It counts everything at the peak price and with all retries. It does not guess a typical cost. An answer longer than `maxAnswerBytes` (32768) is cut
-   before the judge sees it, and the grade says so. This gives the judge calls a bound before the answer exists.
+   before the judge sees it, and the grade says so. This gives the judge calls a bound before the answer exists: six bytes for each byte of
+   the answer, because JSON writes a control character as `\u0001`.
 2. Before each request, `budget.reserve()` takes the upper bound of that request. It grants it only if
    `spent + reserved + bound <= max`.
 3. If it does not fit while other requests are running, the worker waits for one to settle and asks again. If nothing is
@@ -407,7 +417,7 @@ then `incomplete`. Summaries are computed from these rows when read, so there is
    tells it afterwards the tokens, or `null` if the outcome is unknown.
 6. Without `--max-cost` the budget only counts. A sum above `Number.MAX_SAFE_INTEGER` nUSD is then an error, because it would not be exact.
 
-`--max-cost` with a model that has no price is an error before the first call.
+`--max-cost` with a model that has no price is an error before the first call, for the target and for every judge.
 
 ## HTTP API and UI (M4)
 
@@ -435,16 +445,16 @@ process.
 `estimate <suite>`, `run <suite>`, `compare <a> <b>`, `export <run>`, `serve`. Results go to `stdout`, progress and errors
 to `stderr`.
 
-| Flag of `run`          | Default          | Meaning                                                                      |
-| ---------------------- | ---------------- | ---------------------------------------------------------------------------- |
-| `--target <id>`        | first            | Which target                                                                 |
-| `--k <n>`              | `k` of the suite | Attempts per case                                                            |
-| `--concurrency <n>`    | 4                | 1 to 16                                                                      |
-| `--baseline <id>`      | none             | A run id, or `latest`: the last completed run of this suite and target       |
-| `--max-cost <usd>`     | none             | Stops before it is exceeded                                                  |
-| `--require-off-peak`   | off              | No request starts at peak; a run that reaches the peak stops as `incomplete` |
-| `--no-cache`           | cache on         | Does not read the response cache, but writes it                              |
-| `--fail-on-regression` | off              | Needs `--baseline`; also a flag of `compare`                                 |
+| Flag of `run`          | Default          | Meaning                                                                  |
+| ---------------------- | ---------------- | ------------------------------------------------------------------------ |
+| `--target <id>`        | first            | Which target                                                             |
+| `--k <n>`              | `k` of the suite | Attempts per case                                                        |
+| `--concurrency <n>`    | 4                | 1 to 16                                                                  |
+| `--baseline <id>`      | none             | A run id, or `latest`: the last completed run of this suite and target   |
+| `--max-cost <usd>`     | none             | Stops before it is exceeded                                              |
+| `--require-off-peak`   | off              | At peak nothing is asked, also no program; the run stops as `incomplete` |
+| `--no-cache`           | cache on         | Does not read the response cache, but writes it                          |
+| `--fail-on-regression` | off              | Needs `--baseline`; also a flag of `compare`                             |
 
 All commands take `--root <dir>` (default: the current directory) and `--db <file>`. `export` takes `--format` (`terminal`,
 `markdown`, `json`) and `--against <id>`; `serve` takes `--port`.
@@ -525,6 +535,9 @@ Workspace, contracts, database, pricing, budget, response cache, redaction.
 - IR metrics match the worked example in METHODOLOGY.md to 1e-6.
 
 ### M3: judge, statistics, runner, CLI
+
+In two parts: M3a is `packages/core` without the reporters, M3b the reporters and `packages/cli`. The items with exit codes, the
+mock suite of 20 cases, the exports and the terminal output belong to M3b; in M3a, the runner and `compareRuns()` return what they need.
 
 - A judge that always prefers the first answer gives `inconsistent`; `judgeConsistency` is 0.
 - A judge that answers 503 gives `ungraded` attempts with their spending and an `incomplete` run, neither green nor red.

@@ -61,7 +61,7 @@ CREATE TABLE attempts (
   reasoning_tokens INTEGER,
   cost_nusd INTEGER,                     -- this answer at peak price; null without a price
   spent_nusd INTEGER,                    -- what this run paid, with retries; 0 for a cache hit
-  is_peak INTEGER,                       -- null if the target has no price
+  is_peak INTEGER,                       -- null without a price, and for a cache hit
   response_model TEXT,
   system_fingerprint TEXT,
   finish_reason TEXT,
