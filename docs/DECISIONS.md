@@ -228,6 +228,7 @@ Differences from the initial plan:
 - **Why:** See the simulation in METHODOLOGY.md. The formulas are short and easy to explain.
 - **Regression rule:** `pass` to `fail` only, not "fewer than half". The second finds more, but gives a false alarm in 39 % of the
   comparisons of 24 cases that pass with a probability of 0.9 at `k = 3`, against 1.7 %. A gate that is often wrong gets ignored.
+- **Second rule:** a fallen mean with `p < 0.05` counts only if more cases fell than rose (`losses > wins`), because the test is two-sided.
 - **Rejected:** A t-test (the differences are mostly -1, 0 and 1), attempts as units (makes p-values too small), a
   statistics package.
 - **Trade-off:** Little power with few cases. The report says how many changed cases a significant result needs.
@@ -303,6 +304,19 @@ Differences from the initial plan:
   an error of the judge and is not asked for again: with the same prompt, a judge that is set to repeat itself gives the same.
 - **Rejected:** An own path for the judge, as a second place that could forget the budget. Marking an attempt as failed if its judge failed.
 - **Trade-off:** One verdict in a wrong form makes the whole run `incomplete`. A judge that does not know `response_format` cannot be used.
+
+## D18. Reports and exit codes of the CLI
+
+- **Decision:** `report/content.ts` says what is in a report, as titles, tables and notes. `toTerminal()` and `toMarkdown()` give it a form, and
+  redact and escape every text on the way. `toJson()` takes the values themselves.
+- **Why:** A place that has to remember to escape is one that can forget. Terminal and Markdown cannot say different things.
+- **Control characters are shown, not taken out.** `sk-test-\u0007secret-…` is no key for `redact()`, but would be one without the character in it.
+- **A second redaction in the reports:** the database is redacted already. A variable can have got its value after the run was stored.
+- **3 without `--fail-on-regression`:** a comparison that has no verdict must not look like a good one. A regression without the flag is 0,
+  because the user has asked for a report and not for a gate.
+- **An unexpected error is 3:** Node ends with 1 for it, which would say "regression" in CI.
+- **Rejected:** A package for arguments or tables. A summary that is redacted as finished JSON: a key without an end would take the rest with it.
+- **Trade-off:** Wide characters, such as Chinese, shift the columns in the terminal. A long list of failed cases is not shortened.
 
 ## Forbidden packages
 

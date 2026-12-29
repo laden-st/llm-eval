@@ -30,7 +30,7 @@ with a true pass rate of 0.7, `n = 5` and `k = 3`, the true `pass^3` is 0.343. T
 
 Example, `n = 5`, `c = 3`: `pass@1 = 0.6`, `pass@3 = 1`, `pass^3 = 0.1` (the plug-in would say 0.216).
 
-With `k = n`, the default report, a case gives only 0 or 1. The mean over cases is still unbiased, but a single case says
+A comparison of runs with different `k` shows both at the smaller one. With `k = n`, the default report, a case gives only 0 or 1. The mean over cases is still unbiased, but a single case says
 little.
 
 The **verdict** of a case is `pass` if `c = n`, `fail` if `c = 0`, and `flaky` otherwise. With one attempt nothing can be
@@ -203,6 +203,8 @@ least as many bytes as the prompt has tokens. If a provider reports more, the ru
 | `promptCacheHitRate`   | sum of hit tokens / sum of prompt tokens, of answers and judge calls; `null` without tokens                     |
 | `responseCacheHitRate` | answers from the local cache / all answers, without the judge calls                                             |
 | `peakShare`            | answers and judge calls at peak / those with a price, without the ones from the local cache                     |
+
+If there are answers or judge calls and none of them has a known amount, `totalCostUsd` or `totalSpentUsd` is `null`: 0 would look free.
 
 `promptCacheHitRate` is about the cache of the provider, but it also counts answers and judge calls from the local `response_cache`, with the
 tokens that were stored when they were made. So a run that takes everything from the local cache shows the rate of the requests that

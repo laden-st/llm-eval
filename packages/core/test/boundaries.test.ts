@@ -79,10 +79,19 @@ function dependenciesOf(manifest: string): string[] {
   );
 }
 
+test("cli needs only our own packages", () => {
+  const names = dependenciesOf(join(ROOT, "packages", "cli", "package.json"));
+  assert.ok(names.includes("@llm-eval/core"));
+  assert.deepEqual(
+    names.filter((name) => !["@llm-eval/core", "@llm-eval/server"].includes(name)),
+    [],
+  );
+});
+
 test("the forbidden packages are in no package.json", () => {
   const packages = readdirSync(join(ROOT, "packages")).map((name) => join(ROOT, "packages", name, "package.json"));
   const manifests = [join(ROOT, "package.json"), ...packages.filter((file) => existsSync(file))];
-  assert.ok(manifests.length >= 2);
+  for (const name of ["core", "cli"]) assert.ok(manifests.includes(join(ROOT, "packages", name, "package.json")), name);
   for (const manifest of manifests) {
     const found = dependenciesOf(manifest).filter((name) => FORBIDDEN.includes(name));
     assert.deepEqual(found, [], relative(ROOT, manifest));

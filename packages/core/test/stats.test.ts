@@ -11,8 +11,10 @@ import {
   seededRandom,
   signTest,
   summarizeRun,
+  targetSchema,
 } from "../src/index.ts";
 import type { StoredAttempt, StoredCase, StoredJudgeCall, StoredRun } from "../src/index.ts";
+import { cliTarget } from "./helpers.ts";
 
 const near = (actual: number | null | undefined, expected: number, message?: string) =>
   assert.ok(Math.abs((actual ?? Number.NaN) - expected) < 1e-6, `${message ?? ""} ${actual} is not ${expected}`);
@@ -65,6 +67,9 @@ const run = (cases: StoredCase[], fields: Partial<StoredRun> = {}): StoredRun =>
   id: 1,
   suiteName: "s",
   targetId: "t",
+  target: targetSchema.parse({ ...cliTarget, id: "t" }),
+  label: null,
+  startedAt: "2026-12-28T12:00:00.000Z",
   graders: [graderSchema.parse({ type: "exact" })],
   gradersHash: "g",
   k: cases[0]?.attempts.length ?? 1,
@@ -210,8 +215,8 @@ test("cost, spending, cache hits, peak share and consistency count answers and j
     }),
   ];
   const summary = summarizeRun(run(cases));
-  near(summary.totalCostUsd * 1e9, 12_000);
-  near(summary.totalSpentUsd * 1e9, 3050);
+  near((summary.totalCostUsd ?? Number.NaN) * 1e9, 12_000);
+  near((summary.totalSpentUsd ?? Number.NaN) * 1e9, 3050);
   near((summary.costPerPass ?? 0) * 1e9, 6000);
   assert.equal(summary.callsWithoutCost, 0);
   near(summary.promptCacheHitRate, (100 + 3 * 40) / 400);
@@ -223,7 +228,7 @@ test("what is not known is null: cost without a price, cost per pass without a p
   const unpriced = attempt({ costNusd: null, spentNusd: null, isPeak: null });
   const summary = summarizeRun(run([caseOf("a", "+"), caseOf("b", "", { attempts: [unpriced] })]));
   assert.deepEqual([summary.costPerPass, summary.callsWithoutCost, summary.callsWithoutSpent], [null, 1, 1]);
-  near(summary.totalCostUsd * 1e9, 100);
+  near((summary.totalCostUsd ?? Number.NaN) * 1e9, 100);
   const failed = summarizeRun(run([caseOf("a", "-")]));
   assert.deepEqual([failed.costPerPass, failed.promptCacheHitRate, failed.judgeConsistency], [null, null, null]);
 });

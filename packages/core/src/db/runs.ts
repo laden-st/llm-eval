@@ -240,15 +240,19 @@ export interface StoredCase {
   attempts: StoredAttempt[];
 }
 
-/** What the statistics, a comparison and the judge need of a run. */
+/** What the statistics, a comparison, the judge and the reports need of a run. */
 export interface StoredRun {
   id: number;
   suiteName: string;
   targetId: string;
+  target: Target;
   graders: Grader[];
   gradersHash: string;
+  label: string | null;
   k: number;
   baselineRunId: number | null;
+  /** An ISO string in UTC. */
+  startedAt: string;
   status: "running" | "completed" | "incomplete";
   stopReason: StopReason | null;
   /** In the order of the dataset. A case can have fewer than `k` attempts. */
@@ -271,10 +275,13 @@ export function readRun(db: DatabaseSync, runId: number): StoredRun | null {
     id: runId,
     suiteName: String(run["suite_name"]),
     targetId: String(run["target_id"]),
+    target: JSON.parse(String(run["target_json"])) as Target,
     graders: JSON.parse(String(run["graders_json"])) as Grader[],
     gradersHash: String(run["graders_hash"]),
+    label: textIn(run, "label"),
     k: Number(run["k"]),
     baselineRunId: numberIn(run, "baseline_run_id"),
+    startedAt: String(run["started_at"]),
     status: run["status"] as StoredRun["status"],
     stopReason: run["stop_reason"] as StoredRun["stopReason"],
     cases: all("SELECT case_id, case_hash FROM cases WHERE run_id = ? ORDER BY rowid").map((one) => ({

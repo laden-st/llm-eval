@@ -34,10 +34,11 @@ export interface RunSummary {
   scores: { graderIndex: number; type: Grader["type"]; mean: number; cases: number }[];
   /** Of the answers that were made in this run. */
   latencyMs: { answers: number; p50: number | null; p95: number | null; p99: number | null };
-  totalCostUsd: number;
+  /** Like `totalSpentUsd`, `null` if there are calls and no amount is known: 0 would look free. */
+  totalCostUsd: number | null;
   /** Answers and judge calls that are missing in `totalCostUsd`, because their price or their tokens are not known. */
   callsWithoutCost: number;
-  totalSpentUsd: number;
+  totalSpentUsd: number | null;
   callsWithoutSpent: number;
   costPerPass: number | null;
   promptCacheHitRate: number | null;
@@ -80,7 +81,7 @@ export function summarizeRun(run: StoredRun, k = run.k): RunSummary {
     callsWithoutCost: cost.unknown,
     totalSpentUsd: spent.usd,
     callsWithoutSpent: spent.unknown,
-    costPerPass: cost.unknown > 0 ? null : share(cost.usd, verdicts.pass),
+    costPerPass: cost.usd === null || cost.unknown > 0 ? null : share(cost.usd, verdicts.pass),
     promptCacheHitRate: share(sumOf(usages.map(cacheHits)), sumOf(usages.map(({ promptTokens }) => promptTokens))),
     responseCacheHitRate: share(answers.filter(({ responseCacheHit }) => responseCacheHit).length, answers.length),
     peakShare: share(priced.filter(({ isPeak }) => isPeak).length, priced.length),
@@ -160,9 +161,10 @@ function judgedPairs({ judgeCalls }: StoredAttempt) {
   });
 }
 
-function usdOf(amounts: (number | null)[]): { usd: number; unknown: number } {
+function usdOf(amounts: (number | null)[]): { usd: number | null; unknown: number } {
   const known = amounts.filter((amount) => amount !== null);
-  return { usd: sumOf(known) / 1e9, unknown: amounts.length - known.length };
+  const unknown = amounts.length - known.length;
+  return { usd: known.length === 0 && unknown > 0 ? null : sumOf(known) / 1e9, unknown };
 }
 
 /** As in `costOf()`: a provider can report more hits than tokens. */

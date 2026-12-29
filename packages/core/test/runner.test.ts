@@ -159,7 +159,7 @@ test("the estimate is what a run costs at worst: at peak, with every attempt and
   const { run } = await start(loaded, store, { k: 2, now: () => PEAK });
   assert.equal(api.asked.length, 2 * 2 * 3);
   const { boundNusd } = estimateSuite(loaded, { k: 2, redact, at: OFF_PEAK });
-  assert.equal(boundNusd, Math.round(summarizeRun(run).totalSpentUsd * 1e9));
+  assert.equal(boundNusd, Math.round((summarizeRun(run).totalSpentUsd ?? Number.NaN) * 1e9));
 
   // With judges: one call for a rubric, two for a pair, and none against a baseline that is not there.
   const judge = judgeOf(api.baseUrl);
@@ -214,7 +214,7 @@ test("--max-cost stops the run before the cap, and every request before it had i
   assert.equal(attempts.length, api.asked.length);
   assert.deepEqual(new Set(statuses(attempts)), new Set(["ok"]));
   const summary = summarizeRun(run);
-  assert.ok(summary.totalSpentUsd * 1e9 <= cap);
+  assert.ok((summary.totalSpentUsd ?? Number.NaN) * 1e9 <= cap);
   assert.equal(summary.missingAttempts, 20 - attempts.length);
   const none = await start(loaded, storeFor(t, loaded), { maxCostNusd: 1000 });
   assert.deepEqual([none.stopReason, none.attempts], ["budget", []]);

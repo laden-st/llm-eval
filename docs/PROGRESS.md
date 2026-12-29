@@ -5,14 +5,71 @@
 | Checkpoint 0 | Versions, architecture, decisions, methodology                             | done                                |         |
 | M1           | Workspace, contracts, database, pricing, budget, response cache, redaction | done                                | `xhigh` |
 | M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | done (`5340686`)                    | `xhigh` |
-| M3a          | Judge, statistics, compare, runner in `packages/core`                      | **ready for review, not committed** | `xhigh` |
-| M3b          | Reporters and `packages/cli`, end to end                                   |                                     | `high`  |
+| M3a          | Judge, statistics, compare, runner in `packages/core`                      | done (`10b3b16`)                    | `xhigh` |
+| M3b          | Reporters and `packages/cli`, end to end                                   | **ready for review, not committed** | `high`  |
 | M4           | HTTP API, SSE, UI with 3 screens                                           |                                     | `high`  |
 | M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       |                                     | `high`  |
 
 The definition of done of each milestone is in [ARCHITECTURE.md](ARCHITECTURE.md#milestones).
 
-## M3a (2026-12-28, fixes 2026-12-29): ready for review, not committed
+## M3b (2026-12-29): ready for review, not committed
+
+New: `packages/cli` (`src`: `index.ts`, `args.ts`, `commands.ts`, `output.ts`; `test`: `args`, `e2e`, `limits` and `errors.test.ts`, `mock.ts`,
+`preload.ts`), and in `packages/core` `src/report/` (`content.ts`, `terminal.ts`, `markdown.ts`, `json.ts`) with `test/report.test.ts`. No new
+dependency; the lockfile has the new package. Changed in `packages/core`:
+
+- `db/open.ts`: the race in `refuseOthers()` is closed. The three reads are one transaction.
+- `db/runs.ts`: `readRun()` also gives `target`, `label` and `startedAt`.
+- `runner.ts`: the option `progress`; `targetOf()` is exported.
+- `stats/aggregate.ts`: `totalCostUsd` and `totalSpentUsd` are `null` if there are calls and none has a known amount. Before, they were 0.
+- `boundaries.test.ts`: checks the dependencies of `cli`.
+
+### Commands and results
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`, on 2026-12-29, after the last change of the code, started at the same time:
+exit code 0 each. 275 tests (257 in `core`, 18 in `cli`), all passed, none skipped, in 54 s. After it, only this file was changed.
+
+- The test for the race failed with the old code ("a database of another program") and passes now. `BEGIN` works on a read-only connection.
+- Mutations: 47 lines were broken one at a time in a copy, and the test file of that part had to fail. 46 did at once. The one for `--no-cache` did
+  not: its test could not fail, was corrected, and catches it now. The unchanged copy passed.
+- `several processes can create the same files at the same time`, which the race made fail now and then: 10 runs in a row passed.
+- Ctrl+C: the test on Windows raises the event inside the process, because Windows cannot send `SIGINT` to one process. A real Ctrl+C was sent by
+  hand to a hidden console window with `GenerateConsoleCtrlEvent`: exit code 130, and the run was stored as `interrupted`.
+
+### Review
+
+Two rounds, each by a fresh agent. The fixes of the second round were checked only by the author, with the mutations above.
+
+| Round | Found             | Fixed | Left                                                           |
+| ----- | ----------------- | ----- | -------------------------------------------------------------- |
+| 1     | 5 should, 9 minor | 13    | 1 on purpose: `compare` and `export` open the file for writing |
+| 2     | 2 should, 5 minor | 7     | none                                                           |
+
+The worst: bare addresses in an answer became links in Markdown, the JSON had 0 for costs that nobody knows, and a run could be paid for although
+no case could be compared with the baseline. The second round found that no test noticed if the CLI forgot the names in `apiKeyEnv`.
+
+### Known weak spots
+
+- `estimate` is far above the real cost with a judge: 112.89 USD for a mock suite of 24 cases that cost 0.02 USD. See the weak spots of M3a.
+- `compare` and `export` open the database for writing: they bring an old one up to date and can leave `-wal` and `-shm` files beside it.
+- On an issue or a pull request, GitHub can still make links of what we did not think of, such as the hash of a commit.
+- A second Ctrl+C, or a kill, leaves the run as `running`.
+- Columns in the terminal are not aligned for wide characters, such as Chinese or emoji.
+
+### Not checked
+
+- A real API. Linux and macOS, also the real `SIGINT` there.
+- How GitHub shows the Markdown: the tests read the tables with a small parser of our own.
+- The `bin` of the package, that is, `llm-eval` as a command. The tests start `node packages/cli/src/index.ts`.
+- A run with thousands of cases.
+
+### For M4
+
+- `serve` in `packages/cli/src/commands.ts` is an error. It has to take `--port`, `--root` and `--db`.
+- `readRun()` does not give requests, texts of the judge or `finishedAt`, which the Case Inspector needs. There is no list of runs yet.
+- `content.ts` has texts for people. The UI should take the numbers from `summarizeRun()` and `compareRuns()`.
+
+## M3a (2026-12-28, fixes 2026-12-29): done (`10b3b16`)
 
 New in `packages/core/src`: `graders/judge.ts`, `stats/` (`random.ts`, `aggregate.ts`, `compare.ts`), `runner.ts`, and `targets/ask.ts`, which
 the target and the judge share (D17). New in `test`: `judge.test.ts`, `stats.test.ts`, `runner.test.ts`, `answer.test.ts` and `run-mock.ts`, a
@@ -30,7 +87,7 @@ No new dependency.
 exit code 0 each. 245 tests, all passed, none skipped, in 26 s. After it, only this file was changed.
 
 The run before it on the same day failed twice: `lint` for the form of two new tests, and `several processes can create the same files at the
-same time` in `db.test.ts`. The second is a bug in the code of M1 and is not fixed, see the weak spots.
+same time` in `db.test.ts`. The second was a race in `db/open.ts` from M1. It is fixed in M3b.
 
 ### Review
 
@@ -57,9 +114,6 @@ The tests of the first two failed with the old code. No fresh agent has looked a
 
 ### Known weak spots
 
-- **A race in `db/open.ts`, not fixed:** `refuseOthers()` reads `application_id` and `user_version` one after the other and not in one
-  transaction. If another process creates the same new file between the two, a good database is refused as one "of another program", and the
-  test above fails now and then. A small script with this order showed it; with `BEGIN` before the first read it did not happen.
 - One verdict in a wrong form makes the run `incomplete`. It is not asked for again (D17).
 - The estimate is far above the real cost, above all for judges: six bytes for each byte of `maxAnswerBytes`.
 - A process that is killed leaves its run as `running` for ever. The gate gives 3 for it.
@@ -71,13 +125,6 @@ The tests of the first two failed with the old code. No fresh agent has looked a
 - A real API, for the target and for the judge: how good the prompts of the judge are is not known.
 - Linux and macOS.
 - A run with thousands of cases: how long `readRun()` and the bootstrap take.
-
-### For M3b
-
-- `estimateSuite()` for `estimate` and for the lines before a run, with `LoadedSuite.warnings` and `lastCompletedRun()`.
-- `runSuite()` wants `warn`, a `signal` for Ctrl+C, and `createRedactor(env, apiKeyNames(suite))` in the store. It has no hook for progress yet.
-- Exit codes: `stopReason` other than `null` is 3, `interrupted` 130, and `compareRuns().gate.exitCode` with `--fail-on-regression`.
-- `summarizeRun()` and `compareRuns()` give numbers and `null`; texts of answers in them can have control characters and Markdown.
 
 ## M2 (2026-12-28): done (`5340686`)
 

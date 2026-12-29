@@ -87,6 +87,8 @@ function refuseOthers(path: string): void {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
     db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    // One transaction, so that all three are from the same moment: another process can be creating this file right now.
+    db.exec("BEGIN");
     const tables = numberOf(db, "SELECT count(*) AS value FROM sqlite_schema");
     const id = numberOf(db, "SELECT application_id AS value FROM pragma_application_id");
     const version = schemaVersion(db);
@@ -96,6 +98,7 @@ function refuseOthers(path: string): void {
     }
     refuseNewer(version);
   } finally {
+    if (db.isTransaction) db.exec("ROLLBACK");
     db.close();
   }
 }

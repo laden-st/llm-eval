@@ -59,6 +59,8 @@ export interface RunOptions extends PlanOptions {
   random?: () => number;
   /** For what the user has to hear and what does not change a result. Redacted, and each message only once. */
   warn: (message: string) => void;
+  /** After each attempt that was stored. `total` is the number of attempts in the plan. */
+  progress?: ((done: number, total: number) => void) | undefined;
 }
 
 export interface RunResult {
@@ -150,6 +152,7 @@ export async function runSuite(loaded: LoadedSuite, store: Store, options: RunOp
   const outcome: { halt: Halt | null; ungraded: boolean } = { halt: null, ungraded: false };
   const plan = cases.flatMap((one) => Array.from({ length: k }, (_, attemptIndex) => ({ one, attemptIndex })));
   const left = plan.values();
+  let stored = 0;
 
   async function work(): Promise<void> {
     if (outcome.halt !== null) return;
@@ -193,6 +196,8 @@ export async function runSuite(loaded: LoadedSuite, store: Store, options: RunOp
       grades: graded.grades,
       judgeCalls: graded.judgeCalls,
     });
+    stored += 1;
+    options.progress?.(stored, plan.length);
   }
 
   async function gradeAnswer(one: Case, attemptIndex: number, answer: Answer<string[] | null>): Promise<GradedAnswer> {
@@ -255,7 +260,7 @@ export async function runSuite(loaded: LoadedSuite, store: Store, options: RunOp
 type GradedAnswer = Pick<NewAttempt, "grades" | "judgeCalls"> & Pick<JudgeResult, "error" | "halt">;
 const NOTHING_GRADED: GradedAnswer = { grades: [], judgeCalls: [], error: null, halt: null };
 
-function targetOf({ targets }: Suite, id: string | undefined): Target {
+export function targetOf({ targets }: Suite, id: string | undefined): Target {
   const target = id === undefined ? targets[0] : targets.find((one) => one.id === id);
   if (target) return target;
   throw new ConfigError(`There is no target ${id}. The suite has: ${targets.map((one) => one.id).join(", ")}`);

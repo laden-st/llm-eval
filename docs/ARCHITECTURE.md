@@ -1,6 +1,6 @@
 # Architecture
 
-Status: M1, M2 and M3a are built (`packages/core`, without the reporters). The rest is the design from Checkpoint 0
+Status: M1 to M3 are built (`packages/core` and `packages/cli`). The rest is the design from Checkpoint 0
 (2026-12-27). When code and this document disagree, the code is right and this document gets fixed in the same commit.
 
 Why things are the way they are is in [DECISIONS.md](DECISIONS.md). Formulas are in [METHODOLOGY.md](METHODOLOGY.md).
@@ -35,10 +35,10 @@ suite.yaml + dataset.json
 | `packages/server` | Hono API on 127.0.0.1, SSE, static files of the UI                       | `core`              |
 | `packages/web`    | SolidJS UI                                                               | types from `server` |
 
-Only `packages/core` exists; each of the others is created by the milestone that needs it. `core` never imports `server`, `web`
-or `cli`: `packages/core/test/boundaries.test.ts` reads the imports and holds this.
+`packages/core` and `packages/cli` exist; the other two are created by M4, and until then `cli` depends only on `core`. `core` never imports
+`server`, `web` or `cli`: `packages/core/test/boundaries.test.ts` reads the imports and holds this.
 
-Files of `packages/core/src`; those of M3b are planned. One file, one job; functions and plain objects, no container and no
+Files of `packages/core/src`. One file, one job; functions and plain objects, no container and no
 base classes. `index.ts` exports what the other packages may use.
 
 | Path                                                         | Job                                                                                      | Milestone |
@@ -65,7 +65,17 @@ base classes. `index.ts` exports what the other packages may use.
 | `graders/judge.ts`                                           | Rubric and pairwise judge: prompts, verdicts, both orders, bound of a request            | M3a       |
 | `stats/aggregate.ts`, `stats/compare.ts`, `stats/random.ts`  | Metrics of a run, paired diff with the CI gate, seeded generator                         | M3a       |
 | `runner.ts`                                                  | `estimateSuite()`; `runSuite()`: checks, worker pool, cancellation, storing              | M3a       |
-| `report/terminal.ts`, `report/markdown.ts`, `report/json.ts` | Output                                                                                   | M3b       |
+| `report/content.ts`                                          | What a report says about an estimate, a run and a comparison: titles, tables, notes      | M3b       |
+| `report/terminal.ts`, `report/markdown.ts`, `report/json.ts` | The three forms. They redact and escape every text of a report                           | M3b       |
+
+Files of `packages/cli/src`:
+
+| Path          | Job                                                                                   |
+| ------------- | ------------------------------------------------------------------------------------- |
+| `index.ts`    | The program `llm-eval`: finds the command, sets the exit code                         |
+| `args.ts`     | Arguments of every command with `parseArgs`, the usage text, USD to whole nUSD        |
+| `commands.ts` | `estimate`, `run`, `compare`, `export`; `serve` is an error until M4                  |
+| `output.ts`   | `print()` for reports, `tell()` for messages on `stderr`, errors and their exit codes |
 
 Data files: `packages/core/data/pricing-deepseek.json` and `packages/core/data/cn-holidays.json`. Both can be replaced
 with `pricing:` and `holidays:` in a suite: paths of files in the same format.
@@ -287,7 +297,7 @@ One file, by default `<root>/.llm-eval/llm-eval.db`, next to a `.gitignore` that
 named `.llm-eval` and never replaces an existing one: with `--db`, the database can be in a folder of the user.
 
 `openDatabase()` works in this order: a check through a read-only connection that an existing file is ours, `busy_timeout = 5000`, WAL,
-`foreign_keys = ON`, migrations. On both connections the timeout comes first, because the rest can meet a lock of another process; the change to WAL has its own retry for up to 5 s, because
+`foreign_keys = ON`, migrations. The check reads three values in one transaction, because another process can be creating the same file. On both connections the timeout comes first, because the rest can meet a lock of another process; the change to WAL has its own retry for up to 5 s, because
 SQLite does not always wait there. A file that is not empty and does not have our `PRAGMA application_id` belongs to another program and is
 refused unchanged, and so is one with a newer `PRAGMA user_version`, which is the schema version.
 
@@ -397,7 +407,7 @@ An attempt with its grades and judge calls is written in one transaction, also w
 Every row is written by `insert()` in `db/insert.ts`, where every text passes `redact()` once more. Only columns with words, hashes
 and times of our own code are left out (status, error code, hash, time): a variable `TOKEN_STATE=ungraded` would otherwise
 change the status of an attempt. Attempts that never ran have no row; the run is
-then `incomplete`. `readRun()` gives a run back as the statistics need it, with the ids as they were stored.
+then `incomplete`. `readRun()` gives a run back as the statistics and the reports need it, with the ids as they were stored.
 Summaries are computed from these rows when read, so there is no second copy that can be wrong.
 
 ## Budget
@@ -442,8 +452,8 @@ process.
 
 ## CLI
 
-`estimate <suite>`, `run <suite>`, `compare <a> <b>`, `export <run>`, `serve`. Results go to `stdout`, progress and errors
-to `stderr`.
+`estimate <suite>`, `run <suite>`, `compare <a> <b>`, `export <run>`, `serve`. Results go to `stdout`; progress, warnings and errors
+to `stderr`. From a clone: `node packages/cli/src/index.ts <command>`. `serve` ends with 2 and a message until M4 builds it.
 
 | Flag of `run`          | Default          | Meaning                                                                  |
 | ---------------------- | ---------------- | ------------------------------------------------------------------------ |
@@ -451,13 +461,20 @@ to `stderr`.
 | `--k <n>`              | `k` of the suite | Attempts per case                                                        |
 | `--concurrency <n>`    | 4                | 1 to 16                                                                  |
 | `--baseline <id>`      | none             | A run id, or `latest`: the last completed run of this suite and target   |
-| `--max-cost <usd>`     | none             | Stops before it is exceeded                                              |
+| `--label <text>`       | none             | Is stored with the run and shown in the reports                          |
+| `--max-cost <usd>`     | none             | Stops before it is exceeded. Digits, at most nine of them after a dot    |
 | `--require-off-peak`   | off              | At peak nothing is asked, also no program; the run stops as `incomplete` |
 | `--no-cache`           | cache on         | Does not read the response cache, but writes it                          |
 | `--fail-on-regression` | off              | Needs `--baseline`; also a flag of `compare`                             |
 
-All commands take `--root <dir>` (default: the current directory) and `--db <file>`. `export` takes `--format` (`terminal`,
-`markdown`, `json`) and `--against <id>`; `serve` takes `--port`.
+All commands take `--root <dir>` (default: the current directory) and `--db <file>`. `estimate` takes `--target`, `--k`, `--baseline` and
+`--max-cost` of `run`. `compare` and `export` take `--format` (`terminal`, `markdown`, `json`), `export` also `--against <id>`: the run is
+then compared with that one, as B with A. `serve` will take `--port`. Only `run` makes a database; the others need an existing one, and
+`estimate` also works without. They open it for writing, like `run`: an old one is brought up to date, and
+`-wal` and `-shm` files can appear beside it.
+
+`run` shows its estimate, then the attempts in at most ten lines, both on `stderr`, then the report, and with `--baseline` also the comparison. If the
+baseline is incomplete, has other graders or none of the cases, a warning says so before the run is paid for. A closed `stderr` does not end a run.
 
 | Exit code | Meaning                                                                   |
 | --------- | ------------------------------------------------------------------------- |
@@ -466,6 +483,15 @@ All commands take `--root <dir>` (default: the current directory) and `--db <fil
 | 2         | Wrong arguments, suite or dataset                                         |
 | 3         | No verdict: the run is incomplete, or the gate has nothing it may compare |
 | 130       | Interrupted                                                               |
+
+3 does not need `--fail-on-regression`: `run --baseline` and `compare` also give it if the gate has no verdict. An error that nobody expected
+is 3 too, with its stack, and never 1. `estimate` and `export` only show something, so they do not give 1 or 3 for what it says. After the
+first Ctrl+C, `run` stores and shows what it has; a second one ends it at once and leaves the run as `running`.
+
+A report has the same content as text and as Markdown. For each case that did not pass, it quotes up to 160 characters of the first attempt
+that did not; the JSON export has all answers and grades. The JSON has the values of `readRun()`, `summarizeRun()` and `compareRuns()`, with
+`null` for what is not known: `{ a, b, comparison }` from `compare`, where `a` and `b` are `{ run, summary }` without the cases, and
+`{ run, summary, compared }` from `export`, where `compared` has the form of `compare` and is there only with `--against`.
 
 ## Threat model
 
@@ -488,7 +514,7 @@ and every web page open in the user's browser.
 | Runaway cost                                             | Reservation of the upper bound before each request                                                                                                                                           | M1, M3                                                                                   |
 | DNS rebinding and other sites calling the API            | Bound to `127.0.0.1`; `Host` must be loopback with the right port; a foreign `Origin` is refused; no CORS; `GET` only                                                                        | M4                                                                                       |
 | Script in a model answer shown in the UI                 | Text only, no `innerHTML`, strict CSP                                                                                                                                                        | M4                                                                                       |
-| Control characters or Markdown in a model answer         | Terminal output without control characters, escaped Markdown cells                                                                                                                           | M3                                                                                       |
+| Control characters or Markdown in a model answer         | Shown as `\u001b` in all output, also those that turn a line around; escaped Markdown cells                                                                                                  | M3                                                                                       |
 
 Not covered, and to be said in the README: the confinement limits where a program starts, not what it can open. Redaction
 does not find a secret that was encoded, split or shorter than 8 characters, and a `Bearer` or `sk-` token without a digit only if
@@ -536,8 +562,8 @@ Workspace, contracts, database, pricing, budget, response cache, redaction.
 
 ### M3: judge, statistics, runner, CLI
 
-In two parts: M3a is `packages/core` without the reporters, M3b the reporters and `packages/cli`. The items with exit codes, the
-mock suite of 20 cases, the exports and the terminal output belong to M3b; in M3a, the runner and `compareRuns()` return what they need.
+In two parts: M3a was `packages/core` without the reporters, M3b the reporters and `packages/cli`. The items with exit codes, the
+mock suite of 20 cases, the exports and the terminal output belonged to M3b.
 
 - A judge that always prefers the first answer gives `inconsistent`; `judgeConsistency` is 0.
 - A judge that answers 503 gives `ungraded` attempts with their spending and an `incomplete` run, neither green nor red.

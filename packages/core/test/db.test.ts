@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { promisify } from "node:util";
 
-import { APPLICATION_ID } from "../src/db/migrations.ts";
+import { APPLICATION_ID, MIGRATIONS } from "../src/db/migrations.ts";
 import { withTransaction } from "../src/db/open.ts";
 import {
   createRedactor,
@@ -20,7 +20,7 @@ import {
   saveAttempt,
 } from "../src/index.ts";
 import type { NewAttempt, NewRun } from "../src/index.ts";
-import { openForTest, tempFolder } from "./helpers.ts";
+import { cleanUp, openForTest, tempFolder } from "./helpers.ts";
 
 const OPEN_MODULE = new URL("../src/db/open.ts", import.meta.url).href;
 const at = new Date("2026-12-28T02:00:00Z");
@@ -168,6 +168,32 @@ test("the schema is not created twice if another process creates it during the w
   await once(child.stdout, "data");
   assert.equal(pragma(openForTest(t, file), "user_version"), 1);
   assert.deepEqual(await exited, [0, null]);
+});
+
+test("a file that another process sets up during the check is not taken for one of another program", (t) => {
+  const file = join(tempFolder(t), "race.db");
+  // The other process has switched the new file to WAL and is about to create the tables.
+  const other = new DatabaseSync(file);
+  cleanUp(t, () => other.close());
+  other.exec("PRAGMA journal_mode = WAL");
+  const { prepare } = DatabaseSync.prototype;
+  const asked: string[] = [];
+  t.mock.method(DatabaseSync.prototype, "prepare", function ask(this: DatabaseSync, sql: string) {
+    asked.push(sql);
+    // Exactly between the two reads that gave `id = 0, version = 1` before.
+    if (asked.length === 3) {
+      withTransaction(other, () => {
+        for (const migration of MIGRATIONS) other.exec(migration);
+        other.exec(`PRAGMA application_id = ${APPLICATION_ID}; PRAGMA user_version = ${MIGRATIONS.length}`);
+      });
+    }
+    return prepare.call(this, sql);
+  });
+  const db = openForTest(t, file);
+  t.mock.restoreAll();
+  assert.match(asked[1] ?? "", /application_id/);
+  assert.match(asked[2] ?? "", /user_version/);
+  assert.deepEqual([pragma(db, "application_id"), pragma(db, "user_version")], [APPLICATION_ID, MIGRATIONS.length]);
 });
 
 test("several processes can create the same files at the same time", async (t) => {
