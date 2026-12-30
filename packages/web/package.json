@@ -1,0 +1,26 @@
+{
+  "name": "@llm-eval/web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@solidjs/web": "^2.0.6",
+    "hono": "^5.0.6",
+    "solid-js": "^2.0.6",
+    "uplot": "^1.6.32"
+  },
+  "devDependencies": {
+    "@llm-eval/server": "workspace:*",
+    "@solidjs/vite-plugin": "^3.0.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.6"
+  },
+  "engines": {
+    "node": ">=26.11.0"
+  }
+}

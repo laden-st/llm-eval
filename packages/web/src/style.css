@@ -1,0 +1,67 @@
+@import "tailwindcss";
+@import "uplot/dist/uPlot.min.css";
+
+@theme {
+  --color-page: #f7f7f5;
+  --color-surface: #ffffff;
+  --color-line: #e2e2de;
+  --color-ink: #191919;
+  --color-muted: #5f5f5c;
+  --color-accent: #1b64be;
+  --color-good: #08701a;
+  --color-bad: #b3261e;
+  --color-warn: #8a5300;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  body {
+    @apply bg-page text-ink text-sm;
+  }
+  a {
+    @apply text-accent underline-offset-2 hover:underline;
+  }
+  h1 {
+    @apply text-xl font-semibold;
+  }
+  h2 {
+    @apply text-base font-semibold;
+  }
+  h3 {
+    @apply font-semibold;
+  }
+  :focus-visible {
+    @apply outline-accent outline-2 outline-offset-2;
+  }
+  th {
+    @apply text-muted text-left font-medium whitespace-nowrap;
+  }
+  th,
+  td {
+    @apply border-line border-b px-2 py-1.5 align-top;
+  }
+}
+
+@layer components {
+  .panel {
+    @apply border-line bg-surface min-w-0 rounded-lg border p-4;
+  }
+  /* A wide table scrolls in its own box and not the page. */
+  .scroll {
+    @apply overflow-x-auto;
+  }
+  .number {
+    @apply text-right whitespace-nowrap tabular-nums;
+  }
+  .text {
+    @apply border-line bg-page max-h-96 overflow-auto rounded border p-2 font-mono text-xs break-words whitespace-pre-wrap;
+  }
+  .control {
+    @apply border-line bg-surface max-w-full min-w-0 rounded border px-2 py-1.5;
+  }
+  .button {
+    @apply border-line bg-surface hover:bg-page cursor-pointer rounded border px-3 py-1.5 disabled:cursor-default disabled:opacity-50;
+  }
+}

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import type { IncomingMessage, RequestListener, Server, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -52,15 +53,31 @@ export function mockServer(): McpServer {
   return server;
 }
 
+/** The ports from 1024 on that `fetch` refuses with "bad port". Depending on its settings, Windows gives them to servers too. */
+const REFUSED_BY_FETCH = new Set([
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+]);
+
+/** Listens on a free port that `fetch` can ask. */
+async function listenOnFreePort(server: Server): Promise<number> {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  if (!REFUSED_BY_FETCH.has(port)) return port;
+  server.close();
+  await once(server, "close");
+  return listenOnFreePort(server);
+}
+
 /** A local HTTP server that is closed after the test. */
 export async function listen(t: TestContext, listener: RequestListener): Promise<string> {
   const server: Server = createServer(listener);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = await listenOnFreePort(server);
   t.after(() => {
     server.closeAllConnections();
     server.close();
   });
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return `http://127.0.0.1:${port}`;
 }
 
 export async function bodyOf(request: IncomingMessage): Promise<string> {

@@ -34,6 +34,8 @@ export interface AppOptions {
 /** A run in the list. The cases are left out of its summary, because they would be most of the answer. */
 export interface ListedRun {
   run: RunInfo;
+  /** The number of its cases, also of those that have not run yet. */
+  cases: number;
   summary: Omit<RunSummary, "cases">;
 }
 
@@ -76,13 +78,13 @@ export function createApp({ db, env, port, webRoot, changes, onError }: AppOptio
     const known = finished.get(info.id);
     // SQLite gives the id of a deleted run to the next one.
     if (known?.run.startedAt === info.startedAt && known.run.finishedAt === info.finishedAt) {
-      return [{ run: info, summary: known.summary }];
+      return [{ ...known, run: info }];
     }
     const stored = readRun(db, info.id);
     if (stored === null) return [];
     const { run, summary } = overviewOf(stored);
-    const { cases: _cases, ...rest } = summary;
-    const one = { run, summary: rest };
+    const { cases, ...rest } = summary;
+    const one = { run, cases: cases.length, summary: rest };
     if (run.status !== "running") finished.set(run.id, one);
     return [one];
   };
@@ -139,12 +141,11 @@ export function createApp({ db, env, port, webRoot, changes, onError }: AppOptio
     })
     .get("/api/events", (c) =>
       streamSSE(c, async (stream) => {
+        // A client that has already gone is no error. Hono 5.0.6 takes care of that itself, both here and in `write()`.
         const unsubscribe = changes.subscribe((version) => {
-          void stream.writeSSE({ event: "change", data: String(version) });
+          stream.writeSSE({ event: "change", data: String(version) }).catch(() => {});
         });
-        await new Promise<void>((resolve) => {
-          stream.onAbort(resolve);
-        });
+        if (!stream.aborted) await new Promise<void>((resolve) => stream.onAbort(resolve));
         unsubscribe();
       }),
     );

@@ -65,6 +65,7 @@ test("the check above sees every form of an import", () => {
     assert.ok(specifier !== undefined && !allowedInCore(file, specifier), form);
   }
   assert.ok(allowedInCore(file, "./db/open.ts"));
+  assert.ok(!allowedInCore(file, "../../web/src/main.tsx"));
 });
 
 function dependenciesOf(manifest: string): string[] {
@@ -110,10 +111,39 @@ test("server needs only core and hono, and imports nothing else", () => {
   );
 });
 
+test("web takes only types from server, and nothing of Node, React or Solid 1", () => {
+  const manifest = join(ROOT, "packages", "web", "package.json");
+  const { dependencies } = JSON.parse(readFileSync(manifest, "utf8")) as { dependencies: Record<string, string> };
+  assert.deepEqual(Object.keys(dependencies), ["@solidjs/web", "hono", "solid-js", "uplot"]);
+  assert.deepEqual(
+    [...new Set(dependenciesOf(manifest))].filter((name) => name.startsWith("@llm-eval/")),
+    ["@llm-eval/server"],
+  );
+
+  const src = join(ROOT, "packages", "web", "src");
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((name) => /\.tsx?$/.test(name));
+  assert.ok(files.includes("main.tsx"));
+  const packages = new Set(["@solidjs/web", "hono/client", "solid-js", "uplot"]);
+  for (const name of files) {
+    const source = readFileSync(join(src, name), "utf8");
+    // Without the imports of types, which are not in the bundle.
+    const imports = importsOf(source.replaceAll(/\bimport type\b[^;]*;/g, ""));
+    const others = imports.filter((one) => !one.startsWith("./") && !one.startsWith("../") && !packages.has(one));
+    assert.deepEqual(others, [], name);
+    assert.ok(!imports.some((one) => one.startsWith("../../")), `${name} stays in its folder`);
+    // An answer of a model is only ever text, and the CSP has no inline styles.
+    assert.doesNotMatch(
+      source,
+      /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|\bstyle=/,
+      name,
+    );
+  }
+});
+
 test("the forbidden packages are in no package.json", () => {
   const packages = readdirSync(join(ROOT, "packages")).map((name) => join(ROOT, "packages", name, "package.json"));
   const manifests = [join(ROOT, "package.json"), ...packages.filter((file) => existsSync(file))];
-  for (const name of ["core", "cli", "server"])
+  for (const name of ["core", "cli", "server", "web"])
     assert.ok(manifests.includes(join(ROOT, "packages", name, "package.json")), name);
   for (const manifest of manifests) {
     const found = dependenciesOf(manifest).filter((name) => FORBIDDEN.includes(name));

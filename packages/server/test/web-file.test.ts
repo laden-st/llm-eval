@@ -56,6 +56,17 @@ test("files have their type, and every other path is the page of the UI", async 
   assert.deepEqual([unknown.status, unknown.headers["content-type"]], [404, "application/json"]);
 });
 
+test("a missing file below /assets/ is 404 and not the page of the UI", async (t) => {
+  const { url } = await serve(t, { db: newStore(t).db, webRoot: builtUi(t) });
+  const missing = ["/assets/missing.js", "/assets/app-old.js?v=1", "/assets/deep/x.css", "/assets/..%2fassets%2fx.js"];
+  await forAll(missing, async (path) => {
+    const answer = await ask(url, path);
+    assert.deepEqual([answer.status, answer.headers["content-type"]], [404, "application/json"], path);
+    assert.match(answer.body, /has no such file/, path);
+  });
+  assert.equal((await ask(url, "/assets-of-mine/x.js")).status, 200, "another folder is a route of the UI");
+});
+
 test("no path leads out of the folder of the UI", async (t) => {
   const { url } = await serve(t, { db: newStore(t).db, webRoot: builtUi(t) });
   const refused: [string, number][] = [

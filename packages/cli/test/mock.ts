@@ -4,6 +4,7 @@ import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,6 +40,22 @@ export type Reply = (asked: Asked) => string | number | null;
 export const COST_NUSD = 30_240;
 const USAGE = { prompt_tokens: 100, completion_tokens: 10, prompt_cache_hit_tokens: 40 };
 
+/** The ports from 1024 on that `fetch` refuses with "bad port". Depending on its settings, Windows gives them to servers too. */
+const REFUSED_BY_FETCH = new Set([
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+]);
+
+/** Listens on a free port that `fetch` can ask. */
+async function listenOnFreePort(server: Server): Promise<number> {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  if (!REFUSED_BY_FETCH.has(port)) return port;
+  server.close();
+  await once(server, "close");
+  return listenOnFreePort(server);
+}
+
 /** A chat API for the target and the judge, which always says "tie". */
 export async function chatApi(t: TestContext, reply: Reply) {
   const asked: Asked[] = [];
@@ -67,13 +84,11 @@ export async function chatApi(t: TestContext, reply: Reply) {
     };
     void answer();
   });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
+  const port = await listenOnFreePort(server);
   t.after(() => {
     server.closeAllConnections();
     server.close();
   });
-  const { port } = server.address() as AddressInfo;
   return { baseUrl: `http://127.0.0.1:${port}`, asked, judged };
 }
 

@@ -52,8 +52,8 @@ Differences from the initial plan:
   `types: ["node"]`. `module: "nodenext"` for Node packages, `moduleResolution: "bundler"` for the web. The web also needs
   `types: ["node"]`, because `AppType` pulls in the source of the server (checked: without it, typecheck fails).
 
-- **`pnpm build`** is `pnpm -r --if-present run build`. Until the web package of M4b, no package has such a script, so it does nothing
-  and ends with 0. There is no pretended build.
+- **`pnpm build`** is `pnpm -r --if-present run build`. Only `packages/web` has such a script. `serve` needs its `dist`, so a fresh clone has to
+  build once.
 
 ## D2. `node:sqlite` with the name `DatabaseSync`
 
@@ -328,6 +328,26 @@ Differences from the initial plan:
 - **An unexpected error is 3:** Node ends with 1 for it, which would say "regression" in CI.
 - **Rejected:** A package for arguments or tables. A summary that is redacted as finished JSON: a key without an end would take the rest with it.
 - **Trade-off:** Wide characters, such as Chinese, shift the columns in the terminal. A long list of failed cases is not shortened.
+
+## D19. The web UI
+
+- **Decision:** SolidJS 2.0.6 with async memos, `<Loading>` and `<Errored>`, a router of our own in one file, uPlot 1.6.32 for the charts, one light theme.
+  The CSP of the server stays as it is: `script-src 'self'` and `style-src 'self'`.
+- **The CSP** (checked in the browser with the built page): uPlot and SolidJS set `element.style` from scripts, which it allows; Tailwind is one
+  file; `assetsInlineLimit: 0` keeps Vite from making `data:` URLs. No `style=` in our source, because the compiler could put it into
+  the template as an attribute, which is refused. An inline style that was added for a test was refused and reported.
+- **uPlot 1.6.32 at least,** because of CVE-2024-21489 in older versions. The advisory was not opened here.
+- **Words and formats** of `report/content.ts` are written again in `format.ts`. The only entry of `packages/core` also exports the database, so an import
+  could bring Node into the bundle, and the test of the boundaries allows types only.
+- **`cases` in `/api/runs`:** the list shows how many cases a run has, and the verdicts do not say it while it is running.
+- **Reloading** waits until no answer is on its way. SolidJS drops an answer if its memo is asked again, so a run that writes twice a second could
+  otherwise keep a slow page empty.
+- **A line has only runs with the same graders,** as in the gate: a stricter `min` would look like a worse model.
+- **The address is the state** of the diff. A change starts from the address of the browser and not from its signal, which SolidJS holds back until the
+  new data is there: a fast second choice would undo the first (found by the review).
+- **Rejected:** A router package, for three addresses. A chart by time: runs that are made one after the other would lie on one point.
+- **Trade-off:** Two places with the same words. There is no automated test of the UI: it was checked by hand in a browser, see
+  [PROGRESS.md](PROGRESS.md).
 
 ## Forbidden packages
 

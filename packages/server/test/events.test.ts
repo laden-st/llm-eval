@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { once } from "node:events";
 import { request } from "node:http";
 import type { ClientRequest, IncomingMessage } from "node:http";
+import type { Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
@@ -136,6 +137,45 @@ test("the database is only looked at while somebody listens, with one timer for 
   assert.deepEqual([counts.started, running.size], [2, 1]);
   writer.exec("UPDATE runs SET label = 'y'");
   assert.equal((await three.events(1)).length, 1);
+});
+
+test("clients that go at once leave nothing behind", async (t) => {
+  const { running } = timersOf(t);
+  const rejected: unknown[] = [];
+  const note = (error: unknown) => rejected.push(error);
+  process.on("unhandledRejection", note);
+  t.after(() => process.off("unhandledRejection", note));
+  const store = newStore(t);
+  addRun(store, { a: "+" });
+  const { url, errors } = await serve(t, store);
+  using writer = new DatabaseSync(store.file);
+  const { hostname, port } = new URL(url);
+
+  // Half of them go before the answer begins, the others with its first bytes.
+  await Promise.all(
+    Array.from({ length: 20 }, async (_, index) => {
+      const sent = request({ hostname, port, path: "/api/events", agent: false });
+      sent.on("error", () => {});
+      // Not `once()`, which rejects for the error that comes with it.
+      const gone = new Promise((resolve) => sent.once("close", resolve));
+      sent.end();
+      if (index % 2 === 0) {
+        const [socket] = (await once(sent, "socket")) as [Socket];
+        await once(socket, "connect");
+      } else {
+        await once(sent, "response");
+      }
+      sent.destroy();
+      await gone;
+    }),
+  );
+  writer.exec("UPDATE runs SET label = 'x'");
+  await until(() => running.size === 0, "a client that has gone is still told about changes");
+
+  const client = await listen(url);
+  writer.exec("UPDATE runs SET label = 'y'");
+  assert.equal((await client.events(1)).length, 1, "the next client is told all the same");
+  assert.deepEqual([rejected, errors], [[], []]);
 });
 
 test("closing ends the open streams and the timer, and the database can be closed at once", async (t) => {

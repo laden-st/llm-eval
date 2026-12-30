@@ -23,11 +23,15 @@ test("the list has every run with its numbers, the newest first and without the 
   const { url } = await serve(t, store);
   const runs = await json<ListedRun[]>(url, "/api/runs");
   assert.deepEqual(
-    runs.map(({ run, summary }) => [run.id, run.label, run.status, run.finishedAt, summary.passRate, summary.k]),
+    runs.map(({ run, cases, summary }) => [run.id, run.label, run.status, cases, summary.passRate, summary.k]),
     [
-      [2, "second", "completed", "2026-12-28T12:01:00.000Z", 0.5, 2],
-      [1, null, "completed", "2026-12-28T12:01:00.000Z", 0.75, 2],
+      [2, "second", "completed", 2, 0.5, 2],
+      [1, null, "completed", 2, 0.75, 2],
     ],
+  );
+  assert.deepEqual(
+    runs.map(({ run }) => run.finishedAt),
+    ["2026-12-28T12:01:00.000Z", "2026-12-28T12:01:00.000Z"],
   );
   assert.deepEqual(runs[1]?.summary.verdicts, { pass: 1, fail: 0, flaky: 1 });
   assert.equal(runs[1]?.summary.latencyMs.p95, 5);
@@ -43,12 +47,13 @@ test("a running run is read again each time, also when it finishes, and a new on
   const other = { db: writer, redact: String };
   const id = addRun(other, { a: "+", b: "" }, { finished: false });
   const states = async () =>
-    (await json<ListedRun[]>(url, "/api/runs")).map(({ run, summary }) => [
+    (await json<ListedRun[]>(url, "/api/runs")).map(({ run, cases, summary }) => [
       run.status,
+      cases,
       summary.missingAttempts,
       summary.passRate,
     ]);
-  assert.deepEqual(await states(), [["running", 1, 1]]);
+  assert.deepEqual(await states(), [["running", 2, 1, 1]]);
   const attempt: NewAttempt = {
     ...(readAttempts(writer, id, "a")[0] as unknown as NewAttempt),
     runId: id,
@@ -58,10 +63,10 @@ test("a running run is read again each time, also when it finishes, and a new on
     startedAt: AT,
   };
   saveAttempt(other, attempt);
-  assert.deepEqual(await states(), [["running", 0, 0.5]]);
+  assert.deepEqual(await states(), [["running", 2, 0, 0.5]]);
   finishRun(other, id, null, AT);
-  assert.deepEqual(await states(), [["completed", 0, 0.5]]);
-  assert.deepEqual(await states(), [["completed", 0, 0.5]]);
+  assert.deepEqual(await states(), [["completed", 2, 0, 0.5]]);
+  assert.deepEqual(await states(), [["completed", 2, 0, 0.5]]);
 });
 
 test("the list reads the attempts of a finished run only once", async (t) => {

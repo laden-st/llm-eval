@@ -7,13 +7,76 @@
 | M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | done (`5340686`)                    | `xhigh` |
 | M3a          | Judge, statistics, compare, runner in `packages/core`                      | done (`10b3b16`)                    | `xhigh` |
 | M3b          | Reporters and `packages/cli`, end to end                                   | done (`4876e08`)                    | `high`  |
-| M4a          | `packages/server`: HTTP API, SSE, static files; `serve`                    | **ready for review, not committed** | `high`  |
-| M4b          | `packages/web`: UI with 3 screens                                          |                                     | `high`  |
+| M4a          | `packages/server`: HTTP API, SSE, static files; `serve`                    | done (`77b2713`)                    | `high`  |
+| M4b          | `packages/web`: UI with 3 screens                                          | **ready for review, not committed** | `high`  |
 | M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       |                                     | `high`  |
 
 The definition of done of each milestone is in [ARCHITECTURE.md](ARCHITECTURE.md#milestones).
 
-## M4a (2026-12-29): ready for review, not committed
+## M4b (2026-12-29): ready for review, not committed
+
+New: `packages/web` (the files are in [ARCHITECTURE.md](ARCHITECTURE.md#packages)). New dependencies, with the versions of the lockfile: `solid-js` and
+`@solidjs/web` 2.0.6, `uplot` 1.6.32, `hono` 5.0.6 (for `hono/client`); for the build `@solidjs/vite-plugin` 3.0.1, `vite` 8.4.6, `tailwindcss` and
+`@tailwindcss/vite` 4.3.5. Changed:
+
+- `server/src/web-file.ts`: a missing file below `/assets/` is a 404. `server/src/app.ts`: `cases` in `/api/runs`; in `/api/events` a check of
+  `stream.aborted` and a `catch()`. Hono 5.0.6 does both itself, so the new test for clients that go at once passes without them too.
+- `boundaries.test.ts`: `web` takes only types from `server`, has no other package in its bundle, and no `innerHTML` or `style=`.
+
+### Commands and results
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`, on 2026-12-29, after the last change of the code, started at the same time: exit code 0
+each. 317 tests (264 in `core`, 31 in `server`, 22 in `cli`), all passed, none skipped, in 53 s. After it, only this file was changed.
+
+- The run before it had one failure in `openai.test.ts`: "bad port". `fetch` refuses 19 ports above 1023, such as 6000, and Windows can give them to a
+  mock server if its range of dynamic ports begins at 1024, as here. The two mock servers now take another port then. It was not new.
+- `packages/web/dist` has 183 KB: a page, an icon, one script (166 KB, 64 KB with gzip) and one style sheet. A search for `node:`, `DatabaseSync`, `PRAGMA`,
+  `child_process` and names of the server found nothing in it.
+- Mutations: without the 404, and with a value from `server`, `innerHTML` or `react` in `web`, a test fails.
+
+### Checked by hand in the browser
+
+The built UI over `llm-eval serve`, in the browser of the desktop app, with runs that the real CLI made against a mock API: 24 cases in two versions with
+`k` 3, a judge against the reference, the baseline and with a rubric, 20 retrieval cases with MRR, a run at peak and one that `--max-cost` stopped.
+
+- All three screens: HTTP 200, also after a reload of their own address; every item of the table under "HTTP API and UI" was seen. No error of the console
+  and no violation of the CSP came from the pages; one that was made on purpose was reported.
+- `<script>` and `<img onerror>` in an answer, a label and the id of a case are shown as text and did not run.
+- A run in another process: the list went from `running` to `completed` by itself. After `serve` was ended and started again, the page connected and
+  showed what had changed in between.
+- With slow answers, two fast choices are both kept. With a 500 on a reload, the screen and its choices stay.
+- Charts follow the width of the window. At 390 px no screen is wider than the window.
+- The development server of Vite with its proxy: no warnings of SolidJS on a way through the screens.
+- `serve` was ended through the same event as in its test: exit code 0. The temporary database is deleted.
+
+### Review
+
+One round by a fresh agent, which had a browser too: no blocker, 4 should, 8 minor. The fixes were checked by the author only. A second round was left out
+because the weekly limit was at 88 %.
+
+- **Fixed (10):** a fast second choice in the diff undid the first; the charts went to another suite by themselves; one failed reload took the
+  screen away; a line joined runs with different graders; six open tabs blocked each other; notes on incomplete runs, number of answers behind
+  the latency and of cases behind a score; Windows line breaks as `\u000d`; the focus after a change of the screen; these docs.
+- **Not a defect (1):** "only the first MRR grader is shown". `mrr` has no `k`, so two of them give the same number.
+- **Left (1):** the id of a case with `../`, see below.
+
+### Known weak spots
+
+- There is no automated test of the UI.
+- A case whose id leads out of the folder of the UI, such as `../../../../up`, opens with a click, but a reload of its address is a 403.
+- More than five windows that can all be seen at once still share the six connections of the browser.
+- The list and the diff ask for all runs and both whole runs after each change, also if the change is in another run.
+- Numbers over the points of a chart need a mouse. The same numbers are in the list below, and the names of the charts have them for screen readers.
+- `serve --port 0` can get a port that browsers refuse, for the same reason as in the tests above. The default port is not one of them.
+- The proxy of Vite holds back the headers of the event stream, so the development page says "Connecting…" until the first change.
+
+### Not checked
+
+- Linux and macOS, browsers other than that of the desktop app (Chromium), a real telephone, a screen reader, measured contrast.
+- A real API, and a database with hundreds of runs or requests of many KB in the UI.
+- A tab that is really hidden: the event for it was raised by hand. A long session, and its memory.
+
+## M4a (2026-12-29): done (`77b2713`)
 
 New: `packages/server` (`src`: `index.ts`, `app.ts`, `changes.ts`, `web-file.ts`; `test`: `guard`, `api`, `events` and `web-file.test.ts`,
 `helpers.ts`), and `packages/cli/test/serve.test.ts`. New dependencies: `hono` 5.0.6 and `@hono/node-server` 2.2.0. Changed:
@@ -40,10 +103,10 @@ New: `packages/server` (`src`: `index.ts`, `app.ts`, `changes.ts`, `web-file.ts`
 
 Two rounds, each by a fresh agent. The fixes of the second round were checked only by the author, with the mutations above.
 
-| Round | Found                        | Fixed | Left                                                                          |
-| ----- | ---------------------------- | ----- | ----------------------------------------------------------------------------- |
-| 1     | 1 blocker, 2 should, 7 minor | 8     | 2 on purpose: broken JSON in one run, 200 for a missing file under `/assets/` |
-| 2     | 2 should, 6 minor            | 8     | none                                                                          |
+| Round | Found                        | Fixed | Left                                                                                          |
+| ----- | ---------------------------- | ----- | --------------------------------------------------------------------------------------------- |
+| 1     | 1 blocker, 2 should, 7 minor | 8     | 2 on purpose: broken JSON in one run, 200 for a missing file under `/assets/` (404 since M4b) |
+| 2     | 2 should, 6 minor            | 8     | none                                                                                          |
 
 The blocker was an error of `pnpm lint` in a test. The worst besides it: another site could keep the server busy with pictures, which have no
 `Origin`; `readRun()` read all requests for nothing, so with long contexts the list would have blocked the server for many seconds; the test that

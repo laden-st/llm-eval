@@ -10,8 +10,9 @@ export interface WebFile {
 }
 
 /**
- * The file of the built UI for the path of a URL. A path that is no file gets `index.html`, because the UI has routes of its own.
- * What lies outside of `webRoot`, also behind a link, is refused.
+ * The file of the built UI for the path of a URL. A path that is no file gets `index.html`, because the UI has routes of its own,
+ * but not below `/assets/`: a tab from before a new build would get a page where it wants a script. What lies outside of
+ * `webRoot`, also behind a link, is refused.
  */
 export async function webFile(webRoot: string, urlPath: string): Promise<WebFile> {
   const index = await realFile(join(webRoot, "index.html"));
@@ -22,7 +23,12 @@ export async function webFile(webRoot: string, urlPath: string): Promise<WebFile
   }
   const root = await realpath(webRoot);
   const wanted = resolve(root, `.${decoded(urlPath)}`);
-  const file = isInside(root, wanted) ? ((await realFile(wanted)) ?? index) : null;
+  const found = isInside(root, wanted) ? await realFile(wanted) : null;
+  const assets = join(root, "assets");
+  if (found === null && wanted !== assets && isInside(assets, wanted)) {
+    throw new HTTPException(404, { message: "The web UI has no such file. Reload the page if the UI was built again" });
+  }
+  const file = isInside(root, wanted) ? (found ?? index) : null;
   if (file === null || !isInside(root, file))
     throw new HTTPException(403, { message: "This path leads out of the web UI" });
   return { body: await readFile(file), type: getMimeType(file) ?? "application/octet-stream" };

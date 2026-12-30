@@ -1,6 +1,6 @@
 # Architecture
 
-Status: M1 to M3 and M4a are built (`packages/core`, `packages/cli` and `packages/server`). The rest is the design from Checkpoint 0
+Status: M1 to M4 are built (`packages/core`, `packages/cli`, `packages/server` and `packages/web`). M5 is the design from Checkpoint 0
 (2026-12-27). When code and this document disagree, the code is right and this document gets fixed in the same commit.
 
 Why things are the way they are is in [DECISIONS.md](DECISIONS.md). Formulas are in [METHODOLOGY.md](METHODOLOGY.md).
@@ -35,8 +35,8 @@ suite.yaml + dataset.json
 | `packages/server` | Hono API on 127.0.0.1, SSE, static files of the UI                       | `core`              |
 | `packages/web`    | SolidJS UI                                                               | types from `server` |
 
-The first three exist; `packages/web` is created by M4b. `core` never imports `server`, `web` or `cli`, and `server` imports only `core` and
-Hono: `packages/core/test/boundaries.test.ts` reads the imports and holds this.
+`core` never imports `server`, `web` or `cli`, `server` imports only `core` and Hono, and `web` takes only types from `server`:
+`packages/core/test/boundaries.test.ts` reads the imports and holds this.
 
 Files of `packages/core/src`. One file, one job; functions and plain objects, no container and no
 base classes. `index.ts` exports what the other packages may use.
@@ -85,6 +85,22 @@ Files of `packages/server/src`:
 | `app.ts`      | `createApp()`: the checks of `Host`, `Origin` and method, the routes, redaction; type `AppType` |
 | `changes.ts`  | `watchChanges()`: looks at `PRAGMA data_version` while somebody listens                         |
 | `web-file.ts` | `webFile()`: a file of the built UI, or its page; nothing outside of its folder                 |
+
+Files of `packages/web`. `pnpm build` makes `dist` of them, which `serve` shows and git ignores:
+
+| Path                                      | Job                                                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `index.html`, `public/favicon.svg`        | The page, without inline scripts and styles                                                |
+| `vite.config.ts`                          | Build, and the proxy of the development server to `serve` on its default port              |
+| `src/main.tsx`, `src/app.tsx`             | Start; header, state of the connection, choice of the screen                               |
+| `src/router.tsx`                          | Addresses of the screens, `Link`, `navigate()`                                             |
+| `src/api.ts`                              | The typed client with `hc<AppType>()`, types of the answers, errors as messages            |
+| `src/live.ts`                             | One `EventSource` for the page; `useReload()` loads the data of a screen again             |
+| `src/format.ts`                           | Numbers, names and metrics as text, with the rules of `report/content.ts`; `visible()`     |
+| `src/ui.tsx`, `src/attempt.tsx`           | Parts that several screens have: loading and errors, texts, marks; answer, grades, request |
+| `src/chart.tsx`                           | One metric over the runs with uPlot                                                        |
+| `src/runs.tsx`, `compare.tsx`, `case.tsx` | The three screens                                                                          |
+| `src/style.css`                           | Tailwind, the styles of uPlot, colours                                                     |
 
 Data files: `packages/core/data/pricing-deepseek.json` and `packages/core/data/cn-holidays.json`. Both can be replaced
 with `pricing:` and `holidays:` in a suite: paths of files in the same format.
@@ -442,12 +458,12 @@ Summaries are computed from these rows when read, so there is no second copy tha
 
 ## HTTP API and UI
 
-The API is built (M4a), the UI is the design for M4b. Only `GET`; the server cannot start a run. Runs are started by the CLI, also by one in
+Only `GET`; the server cannot start a run. Runs are started by the CLI, also by one in
 another terminal.
 
 | Route                         | Answer                                                                                              |
 | ----------------------------- | --------------------------------------------------------------------------------------------------- |
-| `/api/runs`                   | `[{ run, summary }]`, the newest first; the summary is without `cases`                              |
+| `/api/runs`                   | `[{ run, cases, summary }]`, the newest first; `cases` is their number, the summary is without them |
 | `/api/runs/:id`               | `{ run, summary }`; `summary.cases` has a line for each case                                        |
 | `/api/runs/:id/cases/:caseId` | `{ run, caseId, attempts }`: requests, answers, grades and judge calls; no attempts if it never ran |
 | `/api/compare?a=&b=`          | `{ a, b, comparison }` as from `compare --format json`: both sides at the smaller `k`, p-values     |
@@ -463,16 +479,27 @@ another terminal.
 - **Events:** the server looks at `PRAGMA data_version` twice a second while a client is connected, with one timer for all. That also sees a run in
   another process. A checkpoint of the WAL with `TRUNCATE` gives a `change` with nothing new. What happens while a client is not connected is not told
   later, so it has to load again after each (re)connection.
-- **The UI** is served from `packages/web/dist`. A path that is no file gets `index.html`. Without a built UI, every such path is 503.
+- **The UI** is served from `packages/web/dist`. A path that is no file gets `index.html`, but below `/assets/` a 404: a tab from before a new
+  build would get a page where it wants a script. Without a built UI, every path outside of `/api/` is 503.
 - **Headers** of every answer that is not a refusal by Node itself: a CSP that allows only files of the server, without inline scripts and styles,
   `nosniff`, `no-referrer`, no frames, `Cross-Origin-Resource-Policy: same-origin`. `/api/` is `no-store`. There are no CORS headers.
 - **`AppType`** of `@llm-eval/server` is the type of the routes for `hc<AppType>()`.
 
-| Screen            | Must show                                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------------------- |
-| Runs & Trends     | List of runs; charts of pass rate, MRR, `costPerPass`, p95 latency, peak share and prompt cache hits    |
-| Side-by-Side Diff | Totals with p-values; filter for regressions, improvements and flaky; both answers and grades of a case |
-| Case Inspector    | Attempts 1..k with request, answer, grades, cost, spending and latency; judge calls in both orders      |
+| Screen            | Address                                        | Shows                                                                                                   |
+| ----------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Runs & Trends     | `/`                                            | List of runs; charts of pass rate, MRR, `costPerPass`, p95 latency, peak share and prompt cache hits    |
+| Side-by-Side Diff | `/compare?a=&b=&show=&case=`                   | Totals with p-values; filter for regressions, improvements and flaky; both answers and grades of a case |
+| Case Inspector    | `/runs/:id` (cases), `/runs/:id/cases/:caseId` | Attempts 1..k with request, answer, grades, cost, spending and latency; judge calls in both orders      |
+
+- **Charts** have the completed runs of one suite, target and set of graders, one place for each run and not for its time. A run without a value is a
+  gap, and a chart without any says so. The number of runs that are left out stands beside the choice, which stays if a run of another suite comes.
+- **Live:** each `open` and each `change` of the events loads the data of the screen again, but never while an answer is on its way. An answer with
+  nothing new draws nothing. If a reload fails, the last answer stays, with a line that says so. A tab that cannot be seen closes its stream and
+  opens it again later, because a browser has six connections to one address for all tabs.
+- **Texts** from datasets, models and programs are text nodes. Control characters, also those that turn a line around, are shown as `\u001b`;
+  line breaks and tabs stay.
+- **Development:** `llm-eval serve` on its default port, and `pnpm --filter @llm-eval/web exec vite`. The proxy of Vite holds back the headers of
+  the event stream until the first event, so the page says "Connecting…" until something changes.
 
 ## CLI
 
@@ -542,7 +569,7 @@ and every web page open in the user's browser.
 | DNS rebinding and other sites calling the API            | Bound to `127.0.0.1`; `Host` must be loopback with the right port; a foreign `Origin` is refused, on `/api/` also a foreign `Sec-Fetch-Site`, because pictures have no `Origin`; no CORS; `GET` only | M4a                                                                                      |
 | A path that leaves the folder of the UI                  | `realpath` and `path.relative` against that folder, after decoding; links that lead out are refused                                                                                                  | M4a                                                                                      |
 | A hole in the server that writes                         | `PRAGMA query_only` on its connection (D11)                                                                                                                                                          | M4a                                                                                      |
-| Script in a model answer shown in the UI                 | Text only, no `innerHTML`, strict CSP                                                                                                                                                                | M4a: the CSP; M4b                                                                        |
+| Script in a model answer shown in the UI                 | Text only, no `innerHTML`, strict CSP                                                                                                                                                                | M4a: the CSP; M4b: no such call in the source, and a real page (by hand)                 |
 | Control characters or Markdown in a model answer         | Shown as `\u001b` in all output, also those that turn a line around; escaped Markdown cells                                                                                                          | M3                                                                                       |
 
 Not covered, and to be said in the README: while `serve` runs, every user and program of this machine can read all runs, because there is no
