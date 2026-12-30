@@ -1,19 +1,19 @@
 # Progress
 
-| Milestone    | Scope                                                                      | Status                              | Effort  |
-| ------------ | -------------------------------------------------------------------------- | ----------------------------------- | ------- |
-| Checkpoint 0 | Versions, architecture, decisions, methodology                             | done                                |         |
-| M1           | Workspace, contracts, database, pricing, budget, response cache, redaction | done                                | `xhigh` |
-| M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | done (`5340686`)                    | `xhigh` |
-| M3a          | Judge, statistics, compare, runner in `packages/core`                      | done (`10b3b16`)                    | `xhigh` |
-| M3b          | Reporters and `packages/cli`, end to end                                   | done (`4876e08`)                    | `high`  |
-| M4a          | `packages/server`: HTTP API, SSE, static files; `serve`                    | done (`77b2713`)                    | `high`  |
-| M4b          | `packages/web`: UI with 3 screens                                          | done (`1046382`)                    | `high`  |
-| M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       | **ready for review, not committed** | `high`  |
+| Milestone    | Scope                                                                      | Status                             | Effort  |
+| ------------ | -------------------------------------------------------------------------- | ---------------------------------- | ------- |
+| Checkpoint 0 | Versions, architecture, decisions, methodology                             | done                               |         |
+| M1           | Workspace, contracts, database, pricing, budget, response cache, redaction | done                               | `xhigh` |
+| M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | done (`5340686`)                   | `xhigh` |
+| M3a          | Judge, statistics, compare, runner in `packages/core`                      | done (`10b3b16`)                   | `xhigh` |
+| M3b          | Reporters and `packages/cli`, end to end                                   | done (`4876e08`)                   | `high`  |
+| M4a          | `packages/server`: HTTP API, SSE, static files; `serve`                    | done (`77b2713`)                   | `high`  |
+| M4b          | `packages/web`: UI with 3 screens                                          | done (`1046382`)                   | `high`  |
+| M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       | committed (`4444ae3`), awaiting CI | `high`  |
 
 The definition of done of each milestone is in [ARCHITECTURE.md](ARCHITECTURE.md#milestones).
 
-## M5 (2026-12-30): ready for review, not committed
+## M5 (2026-12-30): committed (`4444ae3`), awaiting CI
 
 New: `README.md`, `README.ru.md`, `examples/` (two suites with their data, and `citation-answers.mjs`) and `.github/workflows/ci.yml`. Changed: the
 documents in `docs/`, and the text `source` in `packages/core/data/cn-holidays.json`, which is not a part of the stored prices. No code of a package
@@ -84,7 +84,7 @@ our own cost for comparing runs uses the peak rates too.
 
 ### For the owner, before the first push
 
-- Choose a licence. Without one, nobody may use the code.
+- Commit the MIT licence (`LICENSE`, `package.json`, both READMEs and this file). It is the commit after `4444ae3`.
 - After the first push, look at the result of CI on both systems before this milestone is called done.
 
 ## M4b (2026-12-29): done (`1046382`)

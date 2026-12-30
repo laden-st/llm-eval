@@ -23,7 +23,7 @@ Docker, no cloud, no account.
   packages are `private: true`.
 - **Node.js 26.11 or newer** and pnpm 11 (`package.json` names the exact version). Older Node versions are refused by `pnpm install`.
   Only Node 26.15.1 with pnpm 11.24.0 was used so far.
-- **No licence yet.** There is no `LICENSE` file, so no permission to use, change or distribute the code is given so far.
+- **MIT licence.** The text is in [LICENSE](LICENSE).
 - Developed on Windows. The tests also passed on Linux, once and by hand. What was not checked is [listed below](#not-checked).
 
 ## Quick start
