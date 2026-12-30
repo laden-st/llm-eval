@@ -116,9 +116,10 @@ Differences from the initial plan:
 - **Holidays 2026:** 01-01 to 01-03, 02-15 to 02-23, 04-04 to 04-06, 05-01 to 05-05, 06-19 to 06-21, 09-25 to 09-27,
   10-01 to 10-07.
 - **Holidays 2027:** 01-01 to 01-03, 02-05 to 02-13, 04-03 to 04-05, 05-01 to 05-05, 06-09, 09-15, 10-01 to 10-07.
-- **Sources of the holidays:** 2026 from a reprint of the notice (thepaper.cn). 2027 (notice 国办发明电〔2026〕10号) only from
-  search results that quote it; the original could not be opened from here, because the names of the Chinese government sites
-  did not resolve. The seven periods add up to the 29 days that another source gives. Compare with the original before M5.
+- **Sources of the holidays:** 2026 from a reprint of the notice (thepaper.cn). 2027 (notice 国办发明电〔2026〕10号 of 2026-11-05):
+  compared on 2026-12-30 with the whole text of the notice as Xinhua sent it, in a reprint of The Beijing News (bjnews.com.cn). All seven periods are
+  the same, and also in the summary of China Briefing, which has the number of the notice. The page on gov.cn itself could not be opened from here:
+  its name does not resolve.
 - **Rejected:** Computing the holidays (they are decided each year), a web request at each run.
 - **Trade-off:** The list needs an update each November. Three points are assumptions, because DeepSeek does not say: a request is
   priced by its start, 04:00:00 exactly is off-peak, and weekdays that are free only through a swap count as holidays.
@@ -184,7 +185,7 @@ Differences from the initial plan:
   `detached` on, and the initial plan allows only `execFile`.
 - **Trade-off:** Between `ps` and the kill, a new child can appear. What was started by a process in the middle of the tree that has already ended
   cannot be found on either system, and we do not notice it (checked on Windows in the review of M2). A job object of Windows would
-  find it, but needs native code. Not tried on Linux or macOS yet.
+  find it, but needs native code. The way through `ps` passed its tests on Linux in M5 (Ubuntu under WSL). Not tried on macOS yet.
 
 ## D9. Child processes get an allowlist of variables
 
@@ -284,10 +285,17 @@ Differences from the initial plan:
     shell), calls MCP tools directly (`mcp` provider), repeats tests (`--repeat`) and has `cost`, `latency`, `llm-rubric`,
     `select-best` and `context-recall`.
   - Evalite 0.19.0: archived on 2026-11-09, deprecated on npm, recommends Langfuse.
+- **Checked again on 2026-12-30** for the README, with a search through the full text of the promptfoo documentation (`llms-full.txt`, 4.3 MB):
+  - Nothing for NDCG, MRR, reciprocal rank, `recall@`, `precision@`, `pass^k`, `pass@k`, McNemar, sign test or p-value.
+  - `--repeat` does more than was known here: it flags groups with mixed results, and gives a Wilson 95 % interval for each group without cached answers.
+  - Some providers have a limit of their own: `max_budget_usd` (Claude Agent SDK, one execution), `max_list_cost` (Claude Managed Agents, one session)
+    and `max_cost_usd` (Codex Security, scans). None was found for a whole evaluation.
+  - DeepSeek is counted at the peak rates; its page says to set off-peak prices by hand.
+  - The guide about judges advises a random order in pairs. That `select-best` changes the order by itself was not found.
 - **So programs and MCP are not what makes this project different.** What is left, and was not found in the promptfoo pages
   that were read: ranked retrieval metrics (NDCG, MRR) from a golden file, unbiased `pass^k`, paired tests between two runs,
-  prices by time of day, and a cap that is checked before each request. "Not found" is not "does not exist": M5 must search
-  for each of them before the README says so.
+  prices by time of day, and a cap for a whole run that is checked before each request. "Not found" is not "does not exist", and the README
+  says so.
 - **Trade-off:** A smaller claim, but one that holds up to verification.
 
 ## D16. MCP: one session, and which protocol it speaks
@@ -349,6 +357,18 @@ Differences from the initial plan:
 - **Trade-off:** Two places with the same words. There is no automated test of the UI: it was checked by hand in a browser, see
   [PROGRESS.md](PROGRESS.md).
 
+## D20. CI
+
+- **Decision:** One workflow with one job on `ubuntu-latest` and `windows-latest`: install, typecheck, lint, tests, build, `--help` and the estimates of both
+  examples. It can only read the repository. Nothing in it can fail without failing the job.
+- **Versions,** checked on 2026-12-30: `actions/checkout` 7.0.1, `pnpm/action-setup` 6.1.1, `actions/setup-node` 7.2.0. They are pinned by commit, because
+  a tag can be moved. pnpm comes from `packageManager`, Node is the newest 26 (`check-latest`), because a runner can have one below 26.11.
+- **`node packages/cli/src/index.ts --help`** and not `pnpm --filter @llm-eval/cli exec llm-eval --help`: that one ends with "Command not found", also in a
+  fresh clone (checked on Windows with pnpm 11.24.0), because pnpm does not link the `bin` of a package into the package itself.
+- **Rejected:** `pnpm/setup`, which can replace two of the actions, but is no better for this. A job for the example with repo-intel: a change there would
+  make our CI red. macOS: not asked for yet.
+- **Trade-off:** The pinned commits have to be updated by hand. The `bin` as a command and the file mode of `index.ts` (`100644`) are not tested.
+
 ## Forbidden packages
 
 `vitest`, `jest`, `eslint`, `prettier`, `better-sqlite3`, `prisma`, `drizzle-orm`, `react`, `next`,
@@ -361,10 +381,15 @@ Differences from the initial plan:
   [chat completion](https://api-docs.deepseek.com/api/create-chat-completion),
   [JSON output](https://api-docs.deepseek.com/guides/json_mode), [updates](https://api-docs.deepseek.com/updates)
 - Holidays: [2026, reprint](https://m.thepaper.cn/newsDetail_forward_31898417),
+  [2027, whole text, reprint](https://m.bjnews.com.cn/detail/1793867144129786.html),
   [2027, original, not opened](https://www.gov.cn/zhengce/zhengceku/202611/content_7085102.htm),
   [2027, summary](https://www.china-briefing.com/news/china-public-holiday-schedule-2027-official-calendar-working-days/)
 - promptfoo: [README](https://github.com/promptfoo/promptfoo), [programs](https://www.promptfoo.dev/docs/providers/custom-script/),
-  [MCP](https://www.promptfoo.dev/docs/providers/mcp/), [command line](https://www.promptfoo.dev/docs/usage/command-line/)
+  [MCP](https://www.promptfoo.dev/docs/providers/mcp/), [command line](https://www.promptfoo.dev/docs/usage/command-line/),
+  [full text](https://www.promptfoo.dev/llms-full.txt), [repeats](https://www.promptfoo.dev/docs/guides/evaluate-llm-temperature/),
+  [DeepSeek](https://www.promptfoo.dev/docs/providers/deepseek/), [judges](https://www.promptfoo.dev/docs/guides/llm-as-a-judge/)
+- GitHub Actions: [checkout](https://github.com/actions/checkout/releases), [setup-node](https://github.com/actions/setup-node/releases),
+  [pnpm/action-setup](https://github.com/pnpm/action-setup)
 - Evalite: [repository](https://github.com/mattpocock/evalite)
 - Security: [CVE-2026-58041](https://nvd.nist.gov/vuln/detail/cve-2026-58041),
   [CVE-2026-126343](https://advisories.gitlab.com/npm/@hono/node-server/CVE-2026-126343/)

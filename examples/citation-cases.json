@@ -1,0 +1,29 @@
+[
+  {
+    "id": "session-lifetime",
+    "tags": ["auth"],
+    "input": {
+      "question": "How long does a session live?",
+      "sources": "src/auth/session.ts\n12: /** A session ends 30 minutes after its last request. */\n13: const SESSION_MINUTES = 30;"
+    },
+    "expected": { "contains": ["30 minutes"] }
+  },
+  {
+    "id": "session-storage",
+    "tags": ["auth", "docs"],
+    "input": {
+      "question": "Where are sessions stored?",
+      "sources": "docs/sessions.md\n7: Sessions are kept in memory.\n8: They are lost when the server restarts."
+    },
+    "expected": { "contains": ["memory"] }
+  },
+  {
+    "id": "retry-count",
+    "tags": ["http"],
+    "input": {
+      "question": "How often is a request tried again?",
+      "sources": "src/http/retry.ts\n20: // The first try and two more.\n21: const MAX_TRIES = 3;"
+    },
+    "expected": { "contains": ["two"] }
+  }
+]

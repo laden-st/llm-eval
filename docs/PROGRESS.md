@@ -8,12 +8,86 @@
 | M3a          | Judge, statistics, compare, runner in `packages/core`                      | done (`10b3b16`)                    | `xhigh` |
 | M3b          | Reporters and `packages/cli`, end to end                                   | done (`4876e08`)                    | `high`  |
 | M4a          | `packages/server`: HTTP API, SSE, static files; `serve`                    | done (`77b2713`)                    | `high`  |
-| M4b          | `packages/web`: UI with 3 screens                                          | **ready for review, not committed** | `high`  |
-| M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       |                                     | `high`  |
+| M4b          | `packages/web`: UI with 3 screens                                          | done (`1046382`)                    | `high`  |
+| M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       | **ready for review, not committed** | `high`  |
 
 The definition of done of each milestone is in [ARCHITECTURE.md](ARCHITECTURE.md#milestones).
 
-## M4b (2026-12-29): ready for review, not committed
+## M5 (2026-12-30): ready for review, not committed
+
+New: `README.md`, `README.ru.md`, `examples/` (two suites with their data, and `citation-answers.mjs`) and `.github/workflows/ci.yml`. Changed: the
+documents in `docs/`, and the text `source` in `packages/core/data/cn-holidays.json`, which is not a part of the stored prices. No code of a package
+and no dependency was changed.
+
+### Definition of done
+
+| Item                                                  | State                                                                                                                        |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| CI is green on Windows and Linux                      | **open:** there is no remote yet, so it never ran. Its checks passed by hand on both systems, on Linux without `pnpm` itself |
+| Every command of the README in a fresh clone          | done on Windows, in a clone of `1046382` with the new files copied into it                                                   |
+| README in English and Russian, with the same sections | done: also the same commands and links                                                                                       |
+| Claims about promptfoo and Evalite with links         | done: opened on 2026-12-30                                                                                                   |
+| repo-intel against a real golden file, or say so      | there is none, and the README says so. The example ran against repo-intel `14b98d3`, `fc86d0e` and `8df3e6d`                 |
+| 2027 holidays compared with the original notice       | **in part:** with the whole text in a reprint, because gov.cn does not open from here (D5)                                   |
+| Forbidden packages in no manifest and not in the lock | done: also not as a dependency of a dependency                                                                               |
+| No open finding of the last review that is not listed | done, see "Review"                                                                                                           |
+
+### Commands and results
+
+`pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`, on 2026-12-30 on Windows, after the last change of every other file, started at the same time: exit
+code 0 each. 317 tests (264 in `core`, 31 in `server`, 22 in `cli`), all passed, none skipped, in 72 s. After it, only this file was changed.
+
+- **Linux:** Ubuntu 26.04 under WSL with Node 26.15.1, on its own file system. 317 tests, 315 passed and 2 skipped, which are only for Windows, among them all of
+  `killTree()` through `ps`. Typecheck, lint, build, `--help`, both estimates and the first example passed too. The name server of WSL does not answer, so the
+  dependencies were installed on Windows with `--os=linux` and a hoisted layout, and copied: `pnpm install` and `pnpm -r` were not tried there.
+- **Fresh clone:** `pnpm install --frozen-lockfile`, `pnpm build` and every command of the README, with `serve` asked by `curl` (page and API 200, a
+  foreign `Host` 403). `run --target deepseek` without a key ends with 2 before any request.
+- **Checked again** on the same day by a session that had not seen the work: the four commands (317 tests passed, 67 s), the README in a new clone, the
+  audit below, the links and sources. All results were the same, and only this file was changed after it.
+- **`pnpm --filter @llm-eval/cli exec llm-eval --help`** fails with "Command not found", also there. The workflow calls the file instead (D20).
+
+### Audit before the first push
+
+All 6 commits, read only. The history has one ref, no stash and no object that cannot be reached.
+
+- **Secrets:** none. Every match of a known pattern is a pattern of `redact.ts`, or an invented value in a test or a document.
+- **Files:** `CLAUDE.md`, `.review/`, `.env*`, databases, archives and `dist/` were never committed. No personal path and no name of this machine.
+- **Commits:** one name and one email for author and committer, not that of work. No mention of Claude.
+- **Lockfile:** none of the forbidden packages, also not below others. `@testing-library/jest-dom` is named once, as an optional peer that is not installed.
+- **File modes:** all files are `100644`, also `packages/cli/src/index.ts`. It is started with `node`, so this does not matter now. It would for a `bin` on Linux.
+
+### Review
+
+Two rounds, each by a fresh agent. The fixes of the second round were checked by the author and by the session that
+checked everything again.
+
+| Round | Found                        | Fixed | Left                                                          |
+| ----- | ---------------------------- | ----- | ------------------------------------------------------------- |
+| 1     | 1 blocker, 3 should, 8 minor | 11    | 1 stays open: CI and the original notice, see the table above |
+| 2     | 1 should, 4 minor            | 5     | none                                                          |
+
+The blocker was the format of a table, for which `pnpm lint` failed. The worst besides it: the README said that no p-value can be below 0.05 with fewer than 6
+changed cases, which is true only for the sign test; it left out a limit of the costs that promptfoo has for one more provider; and the comparison did not say that
+our own cost for comparing runs uses the peak rates too.
+
+### Known weak spots
+
+- Time limits in tests, such as the 3 s for the start of an MCP server in `mcp.test.ts`, were never tried on a slow runner.
+- Both READMEs have to be changed together. No test compares them.
+- The comparison with promptfoo is a state of one day, from its documentation.
+- The pinned actions, the prices and the holidays are updated by hand.
+
+### Not checked
+
+- A real run of the workflow, macOS, a real API, publishing to npm, browsers other than Chromium.
+- A golden file made by repo-intel itself.
+
+### For the owner, before the first push
+
+- Choose a licence. Without one, nobody may use the code.
+- After the first push, look at the result of CI on both systems before this milestone is called done.
+
+## M4b (2026-12-29): done (`1046382`)
 
 New: `packages/web` (the files are in [ARCHITECTURE.md](ARCHITECTURE.md#packages)). New dependencies, with the versions of the lockfile: `solid-js` and
 `@solidjs/web` 2.0.6, `uplot` 1.6.32, `hono` 5.0.6 (for `hono/client`); for the build `@solidjs/vite-plugin` 3.0.1, `vite` 8.4.6, `tailwindcss` and
@@ -289,7 +363,7 @@ citation grader need quadratic time (20 s for 200,000 characters), and that Ctrl
 
 ### Known weak spots
 
-- **Linux and macOS:** the way through `ps` was never run. Only reading its output is tested, with lines from a real Ubuntu.
+- **Linux and macOS:** the way through `ps` was never run (on Linux it was in M5). Only reading its output is tested, with lines from a real Ubuntu.
 - `fetch` gives up after 5 minutes without headers, although `timeoutMs` can be an hour. The message says so.
 - After a crash of an MCP server, all later cases of the run fail. A server over stdio that speaks only the protocol of 2026-07-28 is refused (D16).
 - A program or server that ends by itself and leaves a detached child: the child stays alive. The same is true for the child of a process
@@ -368,7 +442,7 @@ Left on purpose:
 
 - Redaction does not find a secret that is encoded, split, or shorter than 8 characters. A `sk-` or `Bearer` key without a digit is found
   only if it is the value of a variable.
-- The 2027 holidays come from search results that quote the notice, not from the original.
+- The 2027 holidays come from a reprint of the notice, not from the page of the government (compared in M5).
 - DeepSeek does not say which moment of a request sets its price, nor whether weekdays that are free through a swap count as holidays. D5
   has the assumptions.
 - The upper bound for `--max-cost` is much higher than the real cost, so a run can stop early near the cap.
@@ -380,7 +454,7 @@ Left on purpose:
 
 ### Not checked
 
-- Linux and macOS: everything ran on Windows only. CI in M5 is the first run there, unless M2 finds a way earlier.
+- Linux and macOS: everything ran on Windows only. (Linux: done by hand in M5.)
 - `engines` says Node 26.11 or newer; only 26.15.1 was used.
 - A full disk, a network drive, or a database on a file system without WAL.
 - Hono behind the Vite development server, a real call to DeepSeek: everything about it comes from the documentation.

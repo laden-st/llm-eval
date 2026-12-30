@@ -1,0 +1,43 @@
+# Actions are pinned by commit, because a tag can be moved. The comment names the release of each commit.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      # What fails on one system says nothing about the other.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Takes the version of pnpm from `packageManager` in package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # Otherwise a runner may take an older 26 that it already has, and `engines` wants 26.11 or newer.
+          check-latest: true
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm lint
+      # With the tests of killTree(), which works differently on each system.
+      - run: pnpm test
+      - run: pnpm build
+      # Not `pnpm --filter @llm-eval/cli exec llm-eval`: pnpm does not link the program of a package into the package itself.
+      - run: node packages/cli/src/index.ts --help
+      - run: node packages/cli/src/index.ts estimate examples/citation-check.yaml
+      - run: node packages/cli/src/index.ts estimate examples/repo-intel-retrieval.yaml

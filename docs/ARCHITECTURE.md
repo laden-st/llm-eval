@@ -1,7 +1,7 @@
 # Architecture
 
-Status: M1 to M4 are built (`packages/core`, `packages/cli`, `packages/server` and `packages/web`). M5 is the design from Checkpoint 0
-(2026-12-27). When code and this document disagree, the code is right and this document gets fixed in the same commit.
+Status: M1 to M4 are built (`packages/core`, `packages/cli`, `packages/server` and `packages/web`), and so are the files of M5: the README, the
+examples and the CI workflow. When code and this document disagree, the code is right and this document gets fixed in the same commit.
 
 Why things are the way they are is in [DECISIONS.md](DECISIONS.md). Formulas are in [METHODOLOGY.md](METHODOLOGY.md).
 
@@ -101,6 +101,15 @@ Files of `packages/web`. `pnpm build` makes `dist` of them, which `serve` shows 
 | `src/chart.tsx`                           | One metric over the runs with uPlot                                                        |
 | `src/runs.tsx`, `compare.tsx`, `case.tsx` | The three screens                                                                          |
 | `src/style.css`                           | Tailwind, the styles of uPlot, colours                                                     |
+
+Outside of the packages:
+
+| Path                                 | Job                                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `README.md`, `README.ru.md`          | The same sections, commands and links in English and Russian                                            |
+| `examples/repo-intel-retrieval.yaml` | Suite for repo-intel in a clone beside this one, with the cases in `repo-intel-queries.json`            |
+| `examples/citation-check.yaml`       | Suite with `citation-cases.json` and `citation-manifest.json`; `citation-answers.mjs` has fixed answers |
+| `.github/workflows/ci.yml`           | All checks, `--help` and the estimates of both examples, on Linux and Windows (D20)                     |
 
 Data files: `packages/core/data/pricing-deepseek.json` and `packages/core/data/cn-holidays.json`. Both can be replaced
 with `pricing:` and `holidays:` in a suite: paths of files in the same format.
@@ -230,7 +239,8 @@ check, see D14. `json-schema.ts` takes `type` with its limits, `properties`, `re
 Messages of the loader name the file, the line, the field, ids and models, but do not quote other text: a secret can stand in the
 wrong place, and the redactor exists only after the suite was read.
 
-`fixtures/golden-queries.json` does not exist in repo-intel yet, so this schema defines the contract. The output shapes
+`fixtures/golden-queries.json` does not exist in repo-intel yet, so this schema defines the contract, and `examples/repo-intel-queries.json` has
+six cases of our own for its fixture. The output shapes
 above come from repo-intel itself: `search --json` prints
 `{ mode, hits: [{ path, startLine, endLine, ... }] }`, `impact --json` prints `[{ path, depth }]`.
 
@@ -504,7 +514,8 @@ another terminal.
 ## CLI
 
 `estimate <suite>`, `run <suite>`, `compare <a> <b>`, `export <run>`, `serve`. Results go to `stdout`; progress, warnings and errors
-to `stderr`. From a clone: `node packages/cli/src/index.ts <command>`.
+to `stderr`. From a clone: `node packages/cli/src/index.ts <command>`. `pnpm --filter @llm-eval/cli exec llm-eval` does not find the program, because
+pnpm does not link the `bin` of a package into the package itself.
 
 | Flag of `run`          | Default          | Meaning                                                                  |
 | ---------------------- | ---------------- | ------------------------------------------------------------------------ |
@@ -572,7 +583,7 @@ and every web page open in the user's browser.
 | Script in a model answer shown in the UI                 | Text only, no `innerHTML`, strict CSP                                                                                                                                                                | M4a: the CSP; M4b: no such call in the source, and a real page (by hand)                 |
 | Control characters or Markdown in a model answer         | Shown as `\u001b` in all output, also those that turn a line around; escaped Markdown cells                                                                                                          | M3                                                                                       |
 
-Not covered, and to be said in the README: while `serve` runs, every user and program of this machine can read all runs, because there is no
+Not covered, and said in the README too: while `serve` runs, every user and program of this machine can read all runs, because there is no
 login. The confinement limits where a program starts, not what it can open. Redaction
 does not find a secret that was encoded, split or shorter than 8 characters, and a `Bearer` or `sk-` token without a digit only if
 it is the value of a variable. A program or an MCP server that leaves a detached child behind and

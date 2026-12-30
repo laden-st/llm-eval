@@ -96,7 +96,7 @@ p = min(1, 2 * sum for i = 0..min(w, l) of C(m, i) / 2^m)        p = 1 if m = 0
 ```
 
 With one attempt per case this is the exact McNemar test. Examples: 1 against 7 gives 0.070313, 0 against 5 gives 0.0625,
-0 against 6 gives 0.03125. So with fewer than 6 changed cases no result can be below 0.05, however clear it looks.
+0 against 6 gives 0.03125. So with fewer than 6 changed cases no result of this test can be below 0.05, however clear it looks.
 
 ### Paired bootstrap
 

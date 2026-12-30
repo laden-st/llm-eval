@@ -1,0 +1,47 @@
+# Retrieval and import graph of repo-intel, asked through its command line. Nothing here costs money.
+#
+# repo-intel has no golden file of its own yet. The six cases were written by hand for the small repository in its
+# `fixtures/sample-ts-repo`: they show the contract and are no benchmark.
+#
+# It expects a clone of repo-intel beside the clone of llm-eval, with an index. README.md has the commands.
+name: repo-intel-retrieval
+dataset: ./repo-intel-queries.json
+k: 1 # the program always gives the same answer
+targets:
+  - id: repo-intel
+    type: cli
+    program: node
+    cwd: ../../repo-intel # relative to this file; it must be inside --root
+    commands: # chosen by `command` in the input of a case
+      search:
+        # --fts-only: by words only, so that no model is downloaded
+        args:
+          - packages/cli/src/index.ts
+          - search
+          - --repo
+          - fixtures/sample-ts-repo
+          - --fts-only
+          - --json
+          - --limit
+          - "10"
+          - --
+          - "{{query}}"
+        files: { list: hits, path: path } # { mode, hits: [{ path, ... }] }
+      impact:
+        args:
+          - packages/cli/src/index.ts
+          - impact
+          - --repo
+          - fixtures/sample-ts-repo
+          - --json
+          - --depth
+          - "{{depth}}"
+          - --
+          - "{{target}}"
+        files: { list: "", path: path } # [{ path, depth }]
+    # Without targetRevision the answers are not cached. Set it to the commit of repo-intel to cache them.
+graders:
+  - { type: must-include-files }
+  - { type: recall, k: 5, min: 0.8 } # with `min` it decides
+  - { type: ndcg, k: 5 } # without `min` it only measures
+  - { type: mrr }

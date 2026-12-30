@@ -1,0 +1,55 @@
+[
+  {
+    "id": "search-capitalize",
+    "tags": ["search"],
+    "input": { "command": "search", "query": "capitalize text" },
+    "expected": { "mustIncludeFiles": ["src/utils/strings.ts"], "relevantFiles": ["src/utils/strings.ts"] }
+  },
+  {
+    "id": "search-user-service",
+    "tags": ["search"],
+    "input": { "command": "search", "query": "user service" },
+    "expected": {
+      "mustIncludeFiles": ["src/features/user-service.ts"],
+      "relevantFiles": ["src/features/user-service.ts"]
+    }
+  },
+  {
+    "id": "search-heavy-work",
+    "tags": ["search"],
+    "input": { "command": "search", "query": "load heavy work" },
+    "expected": {
+      "mustIncludeFiles": ["src/features/heavy.ts"],
+      "gradedRelevance": { "src/features/heavy.ts": 3, "src/features/lazy.ts": 2 }
+    }
+  },
+  {
+    "id": "search-report",
+    "tags": ["search"],
+    "input": { "command": "search", "query": "report render" },
+    "expected": { "mustIncludeFiles": ["src/features/report.ts"], "relevantFiles": ["src/features/report.ts"] }
+  },
+  {
+    "id": "impact-math",
+    "tags": ["impact"],
+    "input": { "command": "impact", "target": "src/utils/math.ts", "depth": 5 },
+    "expected": {
+      "mustIncludeFiles": ["src/utils/index.ts", "src/index.ts"],
+      "relevantFiles": [
+        "src/utils/index.ts",
+        "src/features/esm-style.ts",
+        "src/features/user-service.ts",
+        "src/index.ts"
+      ]
+    }
+  },
+  {
+    "id": "impact-strings",
+    "tags": ["impact"],
+    "input": { "command": "impact", "target": "src/utils/strings.ts", "depth": 5 },
+    "expected": {
+      "mustIncludeFiles": ["src/utils/index.ts"],
+      "relevantFiles": ["src/utils/index.ts", "src/features/user-service.ts", "src/index.ts"]
+    }
+  }
+]

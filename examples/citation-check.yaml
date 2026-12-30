@@ -1,0 +1,36 @@
+# Does every [file:lines] in an answer exist? The files, questions and answers are invented.
+#
+# `canned` and `canned-worse` print fixed answers of citation-answers.mjs, so they need no key and no network, and say
+# nothing about any model. `deepseek` asks a real API and costs money: look at its upper bound first, with
+# `estimate --target deepseek`.
+name: citation-check
+dataset: ./citation-cases.json
+k: 1
+targets:
+  - id: canned
+    type: cli
+    program: node
+    args: [citation-answers.mjs, good, --, "{{question}}"]
+  - id: canned-worse
+    type: cli
+    program: node
+    args: [citation-answers.mjs, worse, --, "{{question}}"]
+  - id: deepseek
+    type: openai-compat
+    baseUrl: https://api.deepseek.com
+    apiKeyEnv: DEEPSEEK_API_KEY # the name of a variable, never the key itself
+    model: deepseek-flash
+    maxTokens: 400
+    thinking: disabled
+    temperature: 0
+    messages:
+      - role: system
+        content: >-
+          Answer in one or two sentences, only from the sources. After each statement, cite its place as [path:line] or
+          [path:first-last], with the path and the line numbers of the sources.
+      - role: user
+        content: "Question: {{question}}\n\nSources:\n{{sources}}"
+graders:
+  # File to number of lines. It finds places that do not exist, not whether a place supports the statement.
+  - { type: citations, manifest: ./citation-manifest.json }
+  - { type: contains }
