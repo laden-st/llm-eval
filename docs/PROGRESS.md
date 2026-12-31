@@ -1,19 +1,22 @@
 # Progress
 
-| Milestone    | Scope                                                                      | Status                             | Effort  |
-| ------------ | -------------------------------------------------------------------------- | ---------------------------------- | ------- |
-| Checkpoint 0 | Versions, architecture, decisions, methodology                             | done                               |         |
-| M1           | Workspace, contracts, database, pricing, budget, response cache, redaction | done                               | `xhigh` |
-| M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | done (`5340686`)                   | `xhigh` |
-| M3a          | Judge, statistics, compare, runner in `packages/core`                      | done (`10b3b16`)                   | `xhigh` |
-| M3b          | Reporters and `packages/cli`, end to end                                   | done (`4876e08`)                   | `high`  |
-| M4a          | `packages/server`: HTTP API, SSE, static files; `serve`                    | done (`77b2713`)                   | `high`  |
-| M4b          | `packages/web`: UI with 3 screens                                          | done (`1046382`)                   | `high`  |
-| M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       | committed (`4444ae3`), awaiting CI | `high`  |
+| Milestone    | Scope                                                                      | Status                      | Effort  |
+| ------------ | -------------------------------------------------------------------------- | --------------------------- | ------- |
+| Checkpoint 0 | Versions, architecture, decisions, methodology                             | done                        |         |
+| M1           | Workspace, contracts, database, pricing, budget, response cache, redaction | done                        | `xhigh` |
+| M2           | Targets (API, CLI, MCP) and deterministic, retrieval and citation graders  | done (`5340686`)            | `xhigh` |
+| M3a          | Judge, statistics, compare, runner in `packages/core`                      | done (`10b3b16`)            | `xhigh` |
+| M3b          | Reporters and `packages/cli`, end to end                                   | done (`4876e08`)            | `high`  |
+| M4a          | `packages/server`: HTTP API, SSE, static files; `serve`                    | done (`77b2713`)            | `high`  |
+| M4b          | `packages/web`: UI with 3 screens                                          | done (`1046382`)            | `high`  |
+| M5           | README EN/RU, comparison, repo-intel example, CI, audit, last review       | done (`4444ae3`, `5ddd5fc`) | `high`  |
 
 The definition of done of each milestone is in [ARCHITECTURE.md](ARCHITECTURE.md#milestones).
 
-## M5 (2026-12-30): committed (`4444ae3`), awaiting CI
+## M5 (2026-12-30): done (`4444ae3`, `5ddd5fc`)
+
+`4444ae3` is the milestone, `5ddd5fc` adds the MIT licence. CI is green for `5ddd5fc` on `ubuntu-latest` and `windows-latest`:
+run [52750970273](https://github.com/laden-st/llm-eval/actions/runs/52750970273).
 
 New: `README.md`, `README.ru.md`, `examples/` (two suites with their data, and `citation-answers.mjs`) and `.github/workflows/ci.yml`. Changed: the
 documents in `docs/`, and the text `source` in `packages/core/data/cn-holidays.json`, which is not a part of the stored prices. No code of a package
@@ -21,29 +24,31 @@ and no dependency was changed.
 
 ### Definition of done
 
-| Item                                                  | State                                                                                                                        |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| CI is green on Windows and Linux                      | **open:** there is no remote yet, so it never ran. Its checks passed by hand on both systems, on Linux without `pnpm` itself |
-| Every command of the README in a fresh clone          | done on Windows, in a clone of `1046382` with the new files copied into it                                                   |
-| README in English and Russian, with the same sections | done: also the same commands and links                                                                                       |
-| Claims about promptfoo and Evalite with links         | done: opened on 2026-12-30                                                                                                   |
-| repo-intel against a real golden file, or say so      | there is none, and the README says so. The example ran against repo-intel `14b98d3`, `fc86d0e` and `8df3e6d`                 |
-| 2027 holidays compared with the original notice       | **in part:** with the whole text in a reprint, because gov.cn does not open from here (D5)                                   |
-| Forbidden packages in no manifest and not in the lock | done: also not as a dependency of a dependency                                                                               |
-| No open finding of the last review that is not listed | done, see "Review"                                                                                                           |
+| Item                                                  | State                                                                                                                                                                                              |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CI is green on Windows and Linux                      | done: the first run, for `5ddd5fc`, with the tests of `killTree()` on both. `core` 262 of 264 on Ubuntu (2 skipped, only for Windows) and 264 of 264 on Windows; `server` 31 of 31, `cli` 22 of 22 |
+| Every command of the README in a fresh clone          | done on Windows, in a clone of `1046382` with the new files copied into it                                                                                                                         |
+| README in English and Russian, with the same sections | done: also the same commands and links                                                                                                                                                             |
+| Claims about promptfoo and Evalite with links         | done: opened on 2026-12-30                                                                                                                                                                         |
+| repo-intel against a real golden file, or say so      | there is none, and the README says so. The example ran against repo-intel `14b98d3`, `fc86d0e` and `8df3e6d`                                                                                       |
+| 2027 holidays compared with the original notice       | **in part:** with the whole text in a reprint, because gov.cn does not open from here (D5)                                                                                                         |
+| Forbidden packages in no manifest and not in the lock | done: also not as a dependency of a dependency                                                                                                                                                     |
+| No open finding of the last review that is not listed | done, see "Review"                                                                                                                                                                                 |
 
 ### Commands and results
 
 `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`, on 2026-12-30 on Windows, after the last change of every other file, started at the same time: exit
-code 0 each. 317 tests (264 in `core`, 31 in `server`, 22 in `cli`), all passed, none skipped, in 72 s. After it, only this file was changed.
+code 0 each. 317 tests (264 in `core`, 31 in `server`, 22 in `cli`), all passed, none skipped, in 72 s. Between it and `4444ae3`, only this file was changed.
 
-- **Linux:** Ubuntu 26.04 under WSL with Node 26.15.1, on its own file system. 317 tests, 315 passed and 2 skipped, which are only for Windows, among them all of
-  `killTree()` through `ps`. Typecheck, lint, build, `--help`, both estimates and the first example passed too. The name server of WSL does not answer, so the
+- **CI:** run [52750970273](https://github.com/laden-st/llm-eval/actions/runs/52750970273) on 2026-12-30, for the push of `5ddd5fc`, with
+  Node 26.15.1 and pnpm 11.24.0. Every step passed on both systems, also `pnpm install --frozen-lockfile`. The numbers of the tests are in the table above.
+- **Linux by hand, before CI:** Ubuntu 26.04 under WSL with Node 26.15.1, on its own file system. 317 tests, 315 passed and 2 skipped, which are only
+  for Windows, among them all of `killTree()` through `ps`. Typecheck, lint, build, `--help`, both estimates and the first example passed too. The name server of WSL does not answer, so the
   dependencies were installed on Windows with `--os=linux` and a hoisted layout, and copied: `pnpm install` and `pnpm -r` were not tried there.
 - **Fresh clone:** `pnpm install --frozen-lockfile`, `pnpm build` and every command of the README, with `serve` asked by `curl` (page and API 200, a
   foreign `Host` 403). `run --target deepseek` without a key ends with 2 before any request.
 - **Checked again** on the same day by a session that had not seen the work: the four commands (317 tests passed, 67 s), the README in a new clone, the
-  audit below, the links and sources. All results were the same, and only this file was changed after it.
+  audit below, the links and sources. All results were the same, and only this file was changed between it and `4444ae3`.
 - **`pnpm --filter @llm-eval/cli exec llm-eval --help`** fails with "Command not found", also there. The workflow calls the file instead (D20).
 
 ### Audit before the first push
@@ -61,10 +66,10 @@ All 6 commits, read only. The history has one ref, no stash and no object that c
 Two rounds, each by a fresh agent. The fixes of the second round were checked by the author and by the session that
 checked everything again.
 
-| Round | Found                        | Fixed | Left                                                          |
-| ----- | ---------------------------- | ----- | ------------------------------------------------------------- |
-| 1     | 1 blocker, 3 should, 8 minor | 11    | 1 stays open: CI and the original notice, see the table above |
-| 2     | 1 should, 4 minor            | 5     | none                                                          |
+| Round | Found                        | Fixed | Left                                                                       |
+| ----- | ---------------------------- | ----- | -------------------------------------------------------------------------- |
+| 1     | 1 blocker, 3 should, 8 minor | 11    | 1 stays open in part: the original notice, see the table above. CI is done |
+| 2     | 1 should, 4 minor            | 5     | none                                                                       |
 
 The blocker was the format of a table, for which `pnpm lint` failed. The worst besides it: the README said that no p-value can be below 0.05 with fewer than 6
 changed cases, which is true only for the sign test; it left out a limit of the costs that promptfoo has for one more provider; and the comparison did not say that
@@ -72,20 +77,16 @@ our own cost for comparing runs uses the peak rates too.
 
 ### Known weak spots
 
-- Time limits in tests, such as the 3 s for the start of an MCP server in `mcp.test.ts`, were never tried on a slow runner.
+- Time limits in tests, such as the 3 s for the start of an MCP server in `mcp.test.ts`, passed in one run on the runners of GitHub. A slower
+  one was not tried.
 - Both READMEs have to be changed together. No test compares them.
 - The comparison with promptfoo is a state of one day, from its documentation.
 - The pinned actions, the prices and the holidays are updated by hand.
 
 ### Not checked
 
-- A real run of the workflow, macOS, a real API, publishing to npm, browsers other than Chromium.
+- macOS, a real API, publishing to npm, browsers other than Chromium.
 - A golden file made by repo-intel itself.
-
-### For the owner, before the first push
-
-- Commit the MIT licence (`LICENSE`, `package.json`, both READMEs and this file). It is the commit after `4444ae3`.
-- After the first push, look at the result of CI on both systems before this milestone is called done.
 
 ## M4b (2026-12-29): done (`1046382`)
 

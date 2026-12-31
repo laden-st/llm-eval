@@ -24,7 +24,8 @@
 - **Node.js 26.11 или новее** и pnpm 11 (точная версия указана в `package.json`). Более старые версии Node отклоняет `pnpm install`.
   Пока использовались только Node 26.15.1 и pnpm 11.24.0.
 - **Лицензия MIT.** Текст — в файле [LICENSE](LICENSE).
-- Разработано на Windows. На Linux тесты тоже прошли, один раз и вручную. Что не проверено, [перечислено ниже](#не-проверено).
+- Разработано на Windows. CI прошёл на `ubuntu-latest` и `windows-latest` с Node 26.15.1. Что не проверено,
+  [перечислено ниже](#не-проверено).
 
 ## Быстрый старт
 
@@ -196,8 +197,8 @@ node packages/cli/src/index.ts run examples/repo-intel-retrieval.yaml --root .. 
 
 ## Не проверено
 
-- **CI:** workflow в `.github/workflows/ci.yml` рассчитан на Linux и Windows, но ещё ни разу не запускался. На Linux его проверки прошли 30.12.2026 в Ubuntu
-  26.04 под WSL, с зависимостями, которые были установлены на Windows для Linux. Сами `pnpm install` и скрипты `pnpm` там не проверялись.
+- **CI:** workflow в `.github/workflows/ci.yml` прошёл на Linux (`ubuntu-latest`) и Windows (`windows-latest`) 30.12.2026, включая
+  `pnpm install --frozen-lockfile` и скрипты `pnpm` для типов, линтера, тестов и сборки. Веб-интерфейс в браузере он не открывает.
 - **macOS:** ничего, и в workflow её нет.
 - **Настоящий API,** и для цели, и для судьи: все тесты используют имитацию на этой машине.
 - Браузеры не на основе Chromium, программа чтения с экрана, телефон.

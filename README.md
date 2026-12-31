@@ -24,7 +24,8 @@ Docker, no cloud, no account.
 - **Node.js 26.11 or newer** and pnpm 11 (`package.json` names the exact version). Older Node versions are refused by `pnpm install`.
   Only Node 26.15.1 with pnpm 11.24.0 was used so far.
 - **MIT licence.** The text is in [LICENSE](LICENSE).
-- Developed on Windows. The tests also passed on Linux, once and by hand. What was not checked is [listed below](#not-checked).
+- Developed on Windows. CI passed on `ubuntu-latest` and `windows-latest` with Node 26.15.1. What was not checked is
+  [listed below](#not-checked).
 
 ## Quick start
 
@@ -195,8 +196,8 @@ More of them, by milestone, are in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Not checked
 
-- **CI:** the workflow in `.github/workflows/ci.yml` is for Linux and Windows, but it has not run yet. On Linux, its checks passed on 2026-12-30 in Ubuntu
-  26.04 under WSL, with dependencies that were installed on Windows for Linux. `pnpm install` and the `pnpm` scripts themselves were not tried there.
+- **CI:** the workflow in `.github/workflows/ci.yml` passed on Linux (`ubuntu-latest`) and Windows (`windows-latest`) on 2026-12-30, with
+  `pnpm install --frozen-lockfile` and the `pnpm` scripts for types, lint, tests and build. It does not open the web UI in a browser.
 - **macOS:** nothing, and it is not in the workflow.
 - **A real API,** for the target and for the judge: all tests use a mock on this machine.
 - Browsers that are not based on Chromium, a screen reader, a telephone.
