@@ -29,7 +29,7 @@ Docker, no cloud, no account.
 
 ## Quick start
 
-In a clone of this repository:
+The [user guide](docs/USAGE.md) starts from zero: setup, suites, targets, graders, costs, CI and error messages. The short form, in a clone of this repository:
 
 ```sh
 node -v                          # must print v26.11 or newer

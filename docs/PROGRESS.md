@@ -13,6 +13,8 @@
 
 The definition of done of each milestone is in [ARCHITECTURE.md](ARCHITECTURE.md#milestones).
 
+After M5 (2026-12-31): [USAGE.md](USAGE.md), the user guide. No code was changed. Its workflow for GitHub Actions was not run on GitHub.
+
 ## M5 (2026-12-30): done (`4444ae3`, `5ddd5fc`)
 
 `4444ae3` is the milestone, `5ddd5fc` adds the MIT licence. CI is green for `5ddd5fc` on `ubuntu-latest` and `windows-latest`:
