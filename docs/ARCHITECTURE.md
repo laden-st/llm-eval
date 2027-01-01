@@ -107,6 +107,7 @@ Outside of the packages:
 | Path                                 | Job                                                                                                     |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
 | `README.md`, `README.ru.md`          | The same sections, commands and links in English and Russian                                            |
+| `AGENTS.md`                          | Rules for coding agents: commands, what to read for which change, what must not break                   |
 | `docs/USAGE.md`                      | The user guide for beginners. It repeats flags and messages of the code, so it changes with them        |
 | `examples/repo-intel-retrieval.yaml` | Suite for repo-intel in a clone beside this one, with the cases in `repo-intel-queries.json`            |
 | `examples/citation-check.yaml`       | Suite with `citation-cases.json` and `citation-manifest.json`; `citation-answers.mjs` has fixed answers |
